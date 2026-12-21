@@ -1352,9 +1352,9 @@
           </button>
         </div>
 
-        <div id="syncStatusBox" class="p-2.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] text-slate-700 flex items-center justify-between">
-          <span>Status: <strong id="syncStatusLabel">Not connected</strong></span>
-          <span id="syncLastMsg" class="font-mono text-[10px] text-slate-500"></span>
+        <div id="syncStatusBox" class="p-2.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] text-slate-700 flex flex-wrap items-center justify-between gap-2">
+          <div>Status: <strong id="syncStatusLabel">Not connected</strong> <span id="syncLastMsg" class="font-mono text-[10px] text-slate-500 ml-1"></span></div>
+          <button id="btnSyncFetchNow" type="button" class="px-2.5 py-1 rounded bg-sky-100 border border-sky-300 text-sky-900 text-[10px] font-bold hover:bg-sky-200">Fetch Last 24h</button>
         </div>
 
         <div class="border-t border-slate-200 pt-2.5 flex items-center justify-between gap-2 text-[11px]">
@@ -3973,6 +3973,57 @@
         }
       }
 
+      const seenSyncTs = new Set();
+
+      function ingestSyncMessage(rawMsg) {
+        try {
+          const data = typeof rawMsg === 'string' ? JSON.parse(rawMsg) : rawMsg;
+          if (!data || data.type !== 'bhu_cas_candidate' || !data.candidate) return false;
+          const stamp = String(data.ts || (data.candidate.name + '_' + data.candidate.dob));
+          if (seenSyncTs.has(stamp)) return false;
+          seenSyncTs.add(stamp);
+
+          const incoming = { ...data.candidate };
+          incoming.id = 'cand_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+          incoming.serial = String(state.candidates.length + 1);
+          state.candidates.push(incoming);
+          state.activeId = incoming.id;
+          state.batchSearch = '';
+          const sInp = document.getElementById('inpBatchSearch');
+          if (sInp) sInp.value = '';
+          saveState();
+          renderBatchList();
+          syncEditorFromActive();
+          renderPreview();
+          document.getElementById('syncLastMsg').textContent = 'Received ' + new Date().toLocaleTimeString();
+          showToast(`📥 Received "${incoming.name}" in Candidate Batch!`, 'success');
+          return true;
+        } catch (e) { return false; }
+      }
+
+      async function fetchMissedSyncMessages(room, silent = false) {
+        if (!room) return 0;
+        try {
+          const res = await fetch(`https://ntfy.sh/${encodeURIComponent(room)}/json?poll=1&since=24h`);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const txt = await res.text();
+          let count = 0;
+          txt.split('\n').filter(Boolean).forEach(line => {
+            try {
+              const env = JSON.parse(line);
+              if (env && env.message && ingestSyncMessage(env.message)) count++;
+            } catch (e) {}
+          });
+          if (!silent) {
+            showToast(count > 0 ? `Imported ${count} scan(s) from room "${room}"!` : `No new scans found in room "${room}" (last 24h).`, count > 0 ? 'success' : 'info');
+          }
+          return count;
+        } catch (e) {
+          if (!silent) showToast('Fetch failed: ' + (e.message || e), 'error');
+          return 0;
+        }
+      }
+
       function toggleDesktopListener() {
         const room = document.getElementById('inpSyncRoom').value.trim();
         const btnText = document.getElementById('syncListenText');
@@ -3991,32 +4042,20 @@
         if (!room) { showToast('Enter the same Sync Room Code as your phone.', 'warn'); return; }
         setSyncRoom(room);
 
+        // First pull any messages sent in the last 24h (works even if phone sent BEFORE desktop opened!)
+        fetchMissedSyncMessages(room, false);
+
         try {
-          syncEventSource = new EventSource(`https://ntfy.sh/${encodeURIComponent(room)}/sse`);
+          syncEventSource = new EventSource(`https://ntfy.sh/${encodeURIComponent(room)}/sse?since=24h`);
           btnText.textContent = 'Stop Listening';
           statusLbl.textContent = `Listening (${room})`;
           if (hdrLbl) hdrLbl.textContent = 'Sync ON ●';
-          showToast(`Desktop is live! Send scans from your phone using code: ${room}`, 'success');
 
           syncEventSource.onmessage = ev => {
             try {
               const envelope = JSON.parse(ev.data);
-              if (!envelope || !envelope.message) return;
-              const data = JSON.parse(envelope.message);
-              if (data && data.type === 'bhu_cas_candidate' && data.candidate) {
-                const incoming = { ...data.candidate };
-                incoming.id = 'cand_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
-                incoming.serial = String(state.candidates.length + 1);
-                state.candidates.push(incoming);
-                state.activeId = incoming.id;
-                saveState();
-                renderBatchList();
-                syncEditorFromActive();
-                renderPreview();
-                document.getElementById('syncLastMsg').textContent = 'Received ' + new Date().toLocaleTimeString();
-                showToast(`📥 Received "${incoming.name}" from Phone! Ready to print.`, 'success');
-              }
-            } catch (err) { /* ignore non-JSON pings */ }
+              if (envelope && envelope.message) ingestSyncMessage(envelope.message);
+            } catch (err) {}
           };
           syncEventSource.onerror = () => {
             statusLbl.textContent = 'Reconnecting...';
@@ -4041,6 +4080,12 @@
         });
         document.getElementById('btnSyncSendPhone').addEventListener('click', sendCandidateToDesktop);
         document.getElementById('btnSyncListenDesktop').addEventListener('click', toggleDesktopListener);
+        document.getElementById('btnSyncFetchNow').addEventListener('click', () => {
+          const room = document.getElementById('inpSyncRoom').value.trim();
+          if (!room) { showToast('Enter your Sync Room Code first.', 'warn'); return; }
+          setSyncRoom(room);
+          fetchMissedSyncMessages(room, false);
+        });
         document.getElementById('btnCopySyncCode').addEventListener('click', async () => {
           const txt = JSON.stringify(getActive());
           try { await navigator.clipboard.writeText(txt); } catch (e) {
