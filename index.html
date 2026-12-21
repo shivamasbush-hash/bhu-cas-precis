@@ -579,6 +579,7 @@
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Category</label>
                 <select data-field="category" class="w-full rounded border border-slate-300 px-2.5 py-1.5 bg-white">
+                  <option value="">-- Select --</option>
                   <option value="General">General</option>
                   <option value="OBC">OBC</option>
                   <option value="SC">SC</option>
@@ -609,6 +610,7 @@
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Screening Committee Rec. (Yes/No)</label>
                 <select data-field="screeningRec" class="w-full rounded border border-slate-300 px-2.5 py-1.5 bg-white">
+                  <option value="">-- Select --</option>
                   <option value="Yes">Yes</option>
                   <option value="No">No</option>
                   <option value="Pending">Pending</option>
@@ -743,6 +745,7 @@
                 <div>
                   <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Attendance Grading</label>
                   <select data-field="usbAttendance" class="w-full rounded border border-slate-300 px-2 py-1 bg-white">
+                    <option value="">-- Select --</option>
                     <option value="Satisfactory">Satisfactory</option>
                     <option value="Good">Good</option>
                     <option value="Not Satisfactory">Not Satisfactory</option>
@@ -751,6 +754,7 @@
                 <div>
                   <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Intra College Competition</label>
                   <select data-field="usbIntra" class="w-full rounded border border-slate-300 px-2 py-1 bg-white">
+                    <option value="">-- Select --</option>
                     <option value="Satisfactory">Satisfactory</option>
                     <option value="Good">Good</option>
                     <option value="Not Satisfactory">Not Satisfactory</option>
@@ -759,6 +763,7 @@
                 <div>
                   <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">External Competitions</label>
                   <select data-field="usbExternal" class="w-full rounded border border-slate-300 px-2 py-1 bg-white">
+                    <option value="">-- Select --</option>
                     <option value="Satisfactory">Satisfactory</option>
                     <option value="Good">Good</option>
                     <option value="Not Satisfactory">Not Satisfactory</option>
@@ -767,6 +772,7 @@
                 <div>
                   <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Sports Infrastructure / Playfields</label>
                   <select data-field="usbInfra" class="w-full rounded border border-slate-300 px-2 py-1 bg-white">
+                    <option value="">-- Select --</option>
                     <option value="Satisfactory">Satisfactory</option>
                     <option value="Good">Good</option>
                     <option value="Not Satisfactory">Not Satisfactory</option>
@@ -775,6 +781,7 @@
                 <div>
                   <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Activities (i)-(iv) &amp; Admin</label>
                   <select data-field="usbActivities" class="w-full rounded border border-slate-300 px-2 py-1 bg-white">
+                    <option value="">-- Select --</option>
                     <option value="Satisfactory">Satisfactory</option>
                     <option value="Good">Good</option>
                     <option value="Not Satisfactory">Not Satisfactory</option>
@@ -783,6 +790,7 @@
                 <div>
                   <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">Overall Grading</label>
                   <select data-field="usbOverall" class="w-full rounded border border-slate-300 px-2 py-1 bg-white font-semibold">
+                    <option value="">-- Select --</option>
                     <option value="Good">Good</option>
                     <option value="Satisfactory">Satisfactory</option>
                     <option value="Not Satisfactory">Not Satisfactory</option>
@@ -972,8 +980,7 @@
           <label class="block font-bold text-slate-700 mb-1">Choose Free AI Engine</label>
           <select id="selAiProvider" class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white font-medium">
             <option value="local">Smart Local Parser (100% Offline, No Key Required)</option>
-            <option value="gemini">Google Gemini 2.0 Flash (Free AI Studio — Text + Vision)</option>
-            <option value="gemini25">Google Gemini 2.5 Flash (Free AI Studio — Best Reasoning)</option>
+            <option value="gemini">Google Gemini 3.8 Flash (AI Studio key — reads PDF/scans directly)</option>
             <option value="groq">Groq Llama 3.3 70B (Free API — Ultra-Fast)</option>
             <option value="openrouter">OpenRouter Free — Llama 3.3 70B Instruct</option>
             <option value="openrouter_deepseek">OpenRouter Free — DeepSeek Chat / R1</option>
@@ -994,7 +1001,7 @@
           <ul class="list-disc pl-4 space-y-0.5">
             <li>Converts messy OCR text into exact BHU Precis rows (Qualifications, Experience bullets, Guidance, Lectures, Scores).</li>
             <li>Auto-detects regulation type (2016 PBAS, CAS-2018, Senior Professor, or USB).</li>
-            <li>With <strong>Gemini 2.0 Flash</strong>, you can also pick an image/photo directly for Vision OCR + JSON extraction in one step!</li>
+            <li>With <strong>Gemini</strong>, you can also pick an image/photo directly for Vision OCR + JSON extraction in one step!</li>
           </ul>
         </div>
 
@@ -1674,6 +1681,30 @@
         };
       }
 
+      // Blank record: nothing from a sample or an older candidate may leak into a new extraction
+      function blankData(base) {
+        const b = makeBlankCandidate(base.template || '2018');
+        Object.assign(b, {
+          id: base.id, serial: base.serial, sheetSubtitle: 'For Promotion under CAS', sheetDept: '',
+          positionApplied: '', category: '', screeningRec: '',
+          usbAttendance: '', usbIntra: '', usbExternal: '', usbInfra: '', usbActivities: '', usbOverall: ''
+        });
+        return b;
+      }
+
+      function newUploadTarget() {
+        const a = getActive();
+        if (a.name === 'Dr. New Candidate' && !a.rawOcr) return blankData(a);
+        return blankData({ template: a.template, id: 'cand_' + Date.now(), serial: String(state.candidates.length + 1) });
+      }
+
+      function commitCandidate(c) {
+        const i = state.candidates.findIndex(x => x.id === c.id);
+        if (i >= 0) state.candidates[i] = c; else state.candidates.push(c);
+        state.activeId = c.id;
+        saveState(); syncEditorFromActive(); renderBatchList(); renderPreview();
+      }
+
       // Render Batch Chips
       function renderBatchList() {
         const list = document.getElementById('batchList');
@@ -1808,12 +1839,12 @@
               <td class="precis-label">Orientation/ Refresher Courses /Research Methodology/ Workshops/ Syllabus Up-gradation Workshop/ Training Teaching-Learning-Evaluation/ Technology Programmes / Faculty Development Programme/ MOOCs course (with e-certification/ e-content</td>
               <td style="vertical-align:middle;font-weight:700">${esc(c.coursesText || 'Training and course: 00')}</td>
             </tr>
-            <tr><td class="precis-label">Attendance calculated in terms of percentage of days attended to the total number of days he is expected to attend.</td><td>${esc(c.usbAttendance || 'Satisfactory')}</td></tr>
-            <tr><td class="precis-label">Organizing intra college competition</td><td>${esc(c.usbIntra || 'Satisfactory')}</td></tr>
-            <tr><td class="precis-label">Institution participating in external competitions</td><td>${esc(c.usbExternal || 'Satisfactory')}</td></tr>
-            <tr><td class="precis-label">Up-gradation of sports and physical training infrastructure with scientific technological inputs.<br/>Development and maintenance of playfields and sports and physical Education facilities.</td><td>${esc(c.usbInfra || 'Satisfactory')}</td></tr>
-            <tr><td class="precis-label">(i) At least one student of the institution participating in national/ state/ university (for college levels only) teams. Organizing state/national/inter university/inter college level competition.<br/>(ii) (Being invited for coaching at state/national level.<br/>(iii) (Organizing at least three workshops in year.<br/>(iv) Publications of at least one research paper in UGC approved journal. Assistance in college administration and governance related work including work done during admissions examinations and extracurricular college activities</td><td>${esc(c.usbActivities || 'Satisfactory')}</td></tr>
-            <tr><td class="precis-label">Overall Grading</td><td><strong>${esc(c.usbOverall || 'Satisfactory')}</strong></td></tr>
+            <tr><td class="precis-label">Attendance calculated in terms of percentage of days attended to the total number of days he is expected to attend.</td><td>${esc(c.usbAttendance || '')}</td></tr>
+            <tr><td class="precis-label">Organizing intra college competition</td><td>${esc(c.usbIntra || '')}</td></tr>
+            <tr><td class="precis-label">Institution participating in external competitions</td><td>${esc(c.usbExternal || '')}</td></tr>
+            <tr><td class="precis-label">Up-gradation of sports and physical training infrastructure with scientific technological inputs.<br/>Development and maintenance of playfields and sports and physical Education facilities.</td><td>${esc(c.usbInfra || '')}</td></tr>
+            <tr><td class="precis-label">(i) At least one student of the institution participating in national/ state/ university (for college levels only) teams. Organizing state/national/inter university/inter college level competition.<br/>(ii) (Being invited for coaching at state/national level.<br/>(iii) (Organizing at least three workshops in year.<br/>(iv) Publications of at least one research paper in UGC approved journal. Assistance in college administration and governance related work including work done during admissions examinations and extracurricular college activities</td><td>${esc(c.usbActivities || '')}</td></tr>
+            <tr><td class="precis-label">Overall Grading</td><td><strong>${esc(c.usbOverall || '')}</strong></td></tr>
           `;
         } else {
           const scoreLabel = is2010 ? 'API Score (Cat I, II &amp; III — 2010)' : (is2016 ? 'API Score (Cat II &amp; III — 2016)' : (isSenior ? 'Academic Achievement Score' : 'Research Scores'));
@@ -2017,7 +2048,8 @@
         if (elig) c.eligibilityDate = elig.replace(/[\/\-]/g, '.');
 
         if (c.lastPromotionDate && c.eligibilityDate) {
-          c.assessmentPeriod = `${c.lastPromotionDate} to ${c.eligibilityDate}`;
+          const end = parseDMY(c.eligibilityDate);
+          if (end) { end.setDate(end.getDate() - 1); c.assessmentPeriod = `${c.lastPromotionDate} to ${formatDMY(end)}`; }
         }
 
         // Teaching Experience PG / UG
@@ -2178,7 +2210,7 @@
           const cnt = countNumberedRows(paperSec);
           if (cnt > 0) {
             c.publishedPapersTotal = String(cnt).padStart(2, '0');
-            if (!c.noOfPapers) c.noOfPapers = String(cnt).padStart(2, '0');
+            // No. of Papers (eligibility claim) is not the total count: left for manual entry
           }
         }
 
@@ -2209,8 +2241,8 @@
           const phdLine = guidSec.match(/Ph\.?\s*D\.?[^\n]{0,60}/i);
           if (phdLine) {
             const nums = (phdLine[0].match(/\d{1,2}/g) || []).slice(0, 3);
-            if (nums.length >= 1) {
-              c.guidance = `Ph.D.: Enrolled – ${nums[0] || '0'}, Submitted: ${nums[1] || '0'}, Degree awarded: ${nums[2] || nums[1] || '0'}`;
+            if (nums.length === 3) {
+              c.guidance = `Ph.D.: Enrolled – ${nums[0] || '0'}, Submitted: ${nums[1] || '0'}, Degree awarded: ${nums[2]}`;
             }
           }
         }
@@ -2321,11 +2353,91 @@
         return await runTesseract(dataUrl, `Tesseract.js ${pageLabel}...`);
       }
 
+      function pdfLines(items) {
+        const rows = [];
+        items.filter(it => it.str.trim()).forEach(it => {
+          const x = it.transform[4], y = it.transform[5];
+          let row = rows.find(r => Math.abs(r.y - y) < 4);
+          if (!row) rows.push(row = { y, cells: [] });
+          row.cells.push({ x, t: it.str });
+        });
+        return rows.sort((a, b) => b.y - a.y)
+          .map(r => r.cells.sort((a, b) => a.x - b.x).map(c => c.t).join(' ')).join('\n');
+      }
+
+      async function docxToText(buf) {
+        const res = await mammoth.convertToHtml({ arrayBuffer: buf });
+        const doc = new DOMParser().parseFromString(res.value, 'text/html');
+        doc.querySelectorAll('tr').forEach(tr => {
+          const cells = [...tr.children].map(td => td.textContent.trim()).filter(Boolean);
+          const line = cells.length > 1 ? cells[0] + ': ' + cells.slice(1).join(' | ') : (cells[0] || '');
+          tr.replaceWith(doc.createTextNode('\n' + line + '\n'));
+        });
+        doc.querySelectorAll('p,li,h1,h2,h3').forEach(e => e.append('\n'));
+        return doc.body.textContent.replace(/\n{2,}/g, '\n');
+      }
+
+      // ================= GEMINI: read original PDF / images directly =================
+      const GEMINI_MODEL = 'gemini-3.8-flash';
+      const NO_GUESS = '\nNever guess or infer. If a value is not clearly written in the document, return "". Text labels and blank form rows are not data.';
+
+      async function geminiExtract(parts, key) {
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: AI_SYSTEM_PROMPT + NO_GUESS }, ...parts] }], generationConfig: { responseMimeType: 'application/json' } })
+        });
+        if (!resp.ok) throw new Error('Gemini API error ' + resp.status);
+        const data = await resp.json();
+        return cleanJsonFromLlm((data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(''));
+      }
+
+      function mergeAi(base, json) {
+        const out = { ...base };
+        Object.keys(json || {}).forEach(k => {
+          if (k in out && !['id', 'serial', 'rawOcr'].includes(k) && json[k] !== null && String(json[k]).trim() !== '') {
+            out[k] = Array.isArray(json[k]) ? json[k].join('\n') : String(json[k]).trim();
+          }
+        });
+        return out;
+      }
+
+      function fileToB64(file) {
+        return new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(String(r.result).split(',')[1]);
+          r.onerror = rej;
+          r.readAsDataURL(file);
+        });
+      }
+
       // ================= FILE INPUT HANDLERS (DOCX / PDF / IMG) =================
       async function handleFiles(fileList) {
         if (!fileList || !fileList.length) return;
         let combinedText = '';
         try {
+          const cfg = getAiConfig();
+          if (cfg.provider.startsWith('gemini') && cfg.key) {
+            try {
+              setOcrProgress(true, 'Gemini is reading the original document(s)...', 40);
+              const parts = [];
+              let bytes = 0;
+              for (const f of fileList) {
+                if (/\.docx$/i.test(f.name)) {
+                  parts.push({ text: await docxToText(await f.arrayBuffer()) });
+                } else {
+                  bytes += f.size;
+                  parts.push({ inline_data: { mime_type: f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg'), data: await fileToB64(f) } });
+                }
+              }
+              if (bytes > 14 * 1024 * 1024) throw new Error('files larger than 14 MB');
+              commitCandidate(mergeAi(newUploadTarget(), await geminiExtract(parts, cfg.key)));
+              showToast('Gemini extraction done. Verify every field against the form.', 'success');
+              return;
+            } catch (err) {
+              showToast('Gemini failed (' + err.message + '). Using basic OCR, accuracy will be low.', 'warn');
+            }
+          }
           setOcrProgress(true, 'Reading uploaded file(s)...', 10);
           for (let i = 0; i < fileList.length; i++) {
             const file = fileList[i];
@@ -2334,8 +2446,7 @@
             if (name.endsWith('.docx')) {
               setOcrProgress(true, `Extracting .docx: ${file.name}`, 40);
               const buf = await file.arrayBuffer();
-              const res = await mammoth.extractRawText({ arrayBuffer: buf });
-              combinedText += '\n' + (res.value || '');
+              combinedText += '\n' + await docxToText(buf);
               setOcrProgress(true, `Parsed ${file.name}`, 85);
             } else if (name.endsWith('.pdf')) {
               setOcrProgress(true, `Opening PDF: ${file.name}`, 18);
@@ -2346,7 +2457,7 @@
                 setOcrProgress(true, `Reading PDF page ${p}/${numPages}...`, Math.round((p / numPages) * 70));
                 const page = await pdf.getPage(p);
                 const tc = await page.getTextContent();
-                const pageText = tc.items.map(it => it.str).join(' ');
+                const pageText = pdfLines(tc.items);
                 if (pageText.trim().length > 60) {
                   combinedText += '\n' + pageText;
                 } else {
@@ -2371,14 +2482,7 @@
           if (!combinedText.trim()) {
             showToast('No readable text found in the uploaded file.', 'warn');
           } else {
-            const active = getActive();
-            const updated = parseCasTextIntoCandidate(combinedText, active);
-            const idx = state.candidates.findIndex(x => x.id === active.id);
-            state.candidates[idx] = updated;
-            saveState();
-            syncEditorFromActive();
-            renderBatchList();
-            renderPreview();
+            commitCandidate(parseCasTextIntoCandidate(combinedText, newUploadTarget()));
             showToast('Extracted & auto-mapped fields! Review any values before printing.', 'success');
           }
         } catch (err) {
@@ -2661,21 +2765,25 @@
         renderScanQueue();
         closeCamera();
         try {
+          const cfg = getAiConfig();
+          if (cfg.provider.startsWith('gemini') && cfg.key) {
+            try {
+              setOcrProgress(true, 'Gemini is reading scanned pages...', 40);
+              const parts = pages.map(u => ({ inline_data: { mime_type: 'image/png', data: u.split(',')[1] } }));
+              commitCandidate(mergeAi(newUploadTarget(), await geminiExtract(parts, cfg.key)));
+              showToast('Gemini extraction done. Verify every field.', 'success');
+              return;
+            } catch (err) {
+              showToast('Gemini failed (' + err.message + '). Using basic OCR.', 'warn');
+            }
+          }
           let combined = '';
           for (let i = 0; i < pages.length; i++) {
             setOcrProgress(true, `OCR scanning page ${i + 1} of ${pages.length}...`, 15 + (i / pages.length) * 65);
             const txt = await ocrImageDataUrl(pages[i], `(Page ${i + 1}/${pages.length})`);
             combined += '\n\n' + txt;
           }
-          const active = getActive();
-          const fullText = (active.rawOcr ? active.rawOcr + '\n\n' : '') + combined.trim();
-          const updated = parseCasTextIntoCandidate(fullText, active);
-          const idx = state.candidates.findIndex(x => x.id === active.id);
-          state.candidates[idx] = updated;
-          saveState();
-          syncEditorFromActive();
-          renderBatchList();
-          renderPreview();
+          commitCandidate(parseCasTextIntoCandidate(combined.trim(), newUploadTarget()));
           showToast(`Processed ${pages.length} page(s)! Tip: click Free AI for deeper cleanup.`, 'success');
         } catch (e) {
           showToast('OCR failed: ' + (e.message || e), 'error');
@@ -2720,6 +2828,7 @@
         let provider = 'local', key = '';
         try {
           provider = localStorage.getItem(AI_PROVIDER_STORAGE) || 'local';
+          if (provider === 'gemini25') provider = 'gemini';
           key = (localStorage.getItem(AI_KEY_STORAGE) || '').trim();
         } catch (e) {}
         return { provider, key };
@@ -2778,8 +2887,8 @@
           setOcrProgress(true, `Running Free AI (${provider})...`, 40);
           let aiJson = null;
 
-          if (provider === 'gemini' || provider === 'gemini25' || imageFile) {
-            const parts = [{ text: AI_SYSTEM_PROMPT + (imageFile ? '\nExtract directly from this scanned CAS form image.' : '\n\nTEXT:\n' + rawText.slice(0, 20000)) }];
+          if (provider.startsWith('gemini') || imageFile) {
+            const parts = [{ text: AI_SYSTEM_PROMPT + (imageFile ? '\nExtract directly from this scanned CAS form image.' : '\n\nTEXT:\n' + rawText.slice(0, 200000)) + NO_GUESS }];
             if (imageFile) {
               const b64 = await new Promise((res, rej) => {
                 const r = new FileReader();
@@ -2789,7 +2898,7 @@
               });
               parts.push({ inline_data: { mime_type: imageFile.type || 'image/jpeg', data: b64 } });
             }
-            const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${provider === 'gemini25' ? 'gemini-2.5-flash' : 'gemini-2.0-flash'}:generateContent?key=${encodeURIComponent(key)}`, {
+            const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.1 } })
@@ -2827,12 +2936,7 @@
           }
 
           if (aiJson && typeof aiJson === 'object') {
-            const merged = { ...active };
-            Object.keys(aiJson).forEach(k => {
-              if (k in merged && aiJson[k] !== null && String(aiJson[k]).trim() !== '') {
-                merged[k] = String(aiJson[k]).trim();
-              }
-            });
+            const merged = mergeAi({ ...blankData(active), rawOcr: active.rawOcr }, aiJson);
             const idx = state.candidates.findIndex(x => x.id === active.id);
             state.candidates[idx] = merged;
             saveState();
@@ -3297,6 +3401,12 @@
         });
         document.getElementById('btnCloseAi').addEventListener('click', () => document.getElementById('aiModal').classList.add('hidden'));
         document.getElementById('selAiProvider').addEventListener('change', syncAiModalUi);
+        ['selAiProvider', 'inpAiKey'].forEach(id => document.getElementById(id).addEventListener('change', () => {
+          try {
+            localStorage.setItem(AI_PROVIDER_STORAGE, document.getElementById('selAiProvider').value);
+            localStorage.setItem(AI_KEY_STORAGE, document.getElementById('inpAiKey').value.trim());
+          } catch (e) {}
+        }));
         document.getElementById('btnRunAiExtract').addEventListener('click', () => runFreeAiExtract(null));
         document.getElementById('aiVisionInput').addEventListener('change', e => {
           const f = e.target.files?.[0];
@@ -3443,7 +3553,7 @@
             setOcrProgress(true, `Counting table rows (Page ${i + 1}/${files.length})...`, 20 + (i / files.length) * 65);
 
             // If Gemini free key is configured, use Vision AI for ultra-accurate row counting!
-            if (aiCfg.provider === 'gemini' && aiCfg.key) {
+            if (aiCfg.provider.startsWith('gemini') && aiCfg.key) {
               try {
                 const b64 = await new Promise((res, rej) => {
                   const r = new FileReader();
@@ -3451,7 +3561,7 @@
                   r.onerror = rej;
                   r.readAsDataURL(f);
                 });
-                const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(aiCfg.key)}`, {
+                const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(aiCfg.key)}`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
