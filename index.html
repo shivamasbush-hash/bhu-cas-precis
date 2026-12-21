@@ -2411,6 +2411,38 @@
         });
       }
 
+      // Downscale to JPEG so many phone photos fit in one Gemini request
+      function shrinkImage(src, maxSide, quality) {
+        return new Promise((res, rej) => {
+          const img = new Image();
+          img.onload = () => {
+            const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+            const cv = document.createElement('canvas');
+            cv.width = Math.round(img.width * k);
+            cv.height = Math.round(img.height * k);
+            const ctx = cv.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, cv.width, cv.height);
+            ctx.drawImage(img, 0, 0, cv.width, cv.height);
+            res(cv.toDataURL('image/jpeg', quality).split(',')[1]);
+          };
+          img.onerror = () => rej(new Error('image could not be opened (HEIC? save as JPG)'));
+          img.src = src;
+        });
+      }
+
+      // Lower resolution step by step until the whole set fits
+      async function fitImageParts(sources, budget) {
+        for (const [side, q] of [[2400, 0.85], [2000, 0.8], [1600, 0.75], [1300, 0.7]]) {
+          const out = [];
+          for (const src of sources) out.push(await shrinkImage(src, side, q));
+          if (out.reduce((n, d) => n + d.length, 0) <= budget) {
+            return out.map(data => ({ inline_data: { mime_type: 'image/jpeg', data } }));
+          }
+        }
+        throw new Error('too many pages for one request, upload in two parts');
+      }
+
       // ================= FILE INPUT HANDLERS (DOCX / PDF / IMG) =================
       async function handleFiles(fileList) {
         if (!fileList || !fileList.length) return;
@@ -2420,17 +2452,23 @@
           if (cfg.provider.startsWith('gemini') && cfg.key) {
             try {
               setOcrProgress(true, 'Gemini is reading the original document(s)...', 40);
-              const parts = [];
-              let bytes = 0;
+              const parts = [], images = [];
+              let used = 0;
               for (const f of fileList) {
                 if (/\.docx$/i.test(f.name)) {
                   parts.push({ text: await docxToText(await f.arrayBuffer()) });
+                } else if (/\.pdf$/i.test(f.name)) {
+                  const data = await fileToB64(f);
+                  used += data.length;
+                  parts.push({ inline_data: { mime_type: 'application/pdf', data } });
                 } else {
-                  bytes += f.size;
-                  parts.push({ inline_data: { mime_type: f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg'), data: await fileToB64(f) } });
+                  images.push(URL.createObjectURL(f));
                 }
               }
-              if (bytes > 14 * 1024 * 1024) throw new Error('files larger than 14 MB');
+              const budget = 18 * 1024 * 1024 - used;
+              if (budget < 0) throw new Error('PDF too large, split it');
+              if (images.length) parts.push(...await fitImageParts(images, budget));
+              images.forEach(u => URL.revokeObjectURL(u));
               commitCandidate(mergeAi(newUploadTarget(), await geminiExtract(parts, cfg.key)));
               showToast('Gemini extraction done. Verify every field against the form.', 'success');
               return;
@@ -2769,7 +2807,7 @@
           if (cfg.provider.startsWith('gemini') && cfg.key) {
             try {
               setOcrProgress(true, 'Gemini is reading scanned pages...', 40);
-              const parts = pages.map(u => ({ inline_data: { mime_type: 'image/png', data: u.split(',')[1] } }));
+              const parts = await fitImageParts(pages, 18 * 1024 * 1024);
               commitCandidate(mergeAi(newUploadTarget(), await geminiExtract(parts, cfg.key)));
               showToast('Gemini extraction done. Verify every field.', 'success');
               return;
