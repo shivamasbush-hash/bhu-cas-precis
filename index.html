@@ -1,779 +1,16 @@
 <!DOCTYPE html>
-<html lang="en"><head><script data-bard-client-injected="true">
-  document.addEventListener('input', (event) => {
-    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
-      const clonedDoc = document.cloneNode(true);
-      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
-      injectedScripts.forEach(el => el.remove());
-      window.parent.postMessage({
-        type: 'inlineEdit',
-        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
-      }, '*');
-    }
-  });
-</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const SCROLL_KEYS = new Set([
-    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
-  ]);
-  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
-
-  function isTextEntryTarget(target) {
-    if (!target) return false;
-    const tagName = target.tagName;
-    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
-        tagName === 'SELECT' || target.isContentEditable === true;
-  }
-
-  // An element absorbs the key only if it both overflows on the axis being
-  // scrolled and is configured to scroll on that axis. The cheap dimension
-  // test runs first because getComputedStyle forces a style recalc, and this
-  // runs on every keypress. Each axis is read from its own longhand: the
-  // 'overflow' shorthand serializes as two values when the axes differ, which
-  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
-  function canScroll(node, horizontal) {
-    const overflows = horizontal ? node.scrollWidth > node.clientWidth
-                                 : node.scrollHeight > node.clientHeight;
-    if (!overflows) return false;
-    const style = window.getComputedStyle(node);
-    const overflow = horizontal ? style.overflowX : style.overflowY;
-    return overflow === 'auto' || overflow === 'scroll';
-  }
-
-  // Walks up from the event target so nested scrollers keep their behavior.
-  // <body> is included because pages that pin the root height make it the
-  // scroll container.
-  function hasScrollableAncestor(target, horizontal) {
-    let node = target;
-    while (node && node !== document.documentElement) {
-      if (canScroll(node, horizontal)) return true;
-      node = node.parentElement;
-    }
-    return false;
-  }
-
-  function rootCanScroll(horizontal) {
-    const scroller = document.scrollingElement || document.documentElement;
-    if (!scroller) return false;
-    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
-    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
-                      : scroller.scrollHeight > window.innerHeight + 1;
-  }
-
-  window.addEventListener('keydown', function(event) {
-    if (!SCROLL_KEYS.has(event.key)) return;
-    if (event.defaultPrevented) return;
-    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
-    // reserved for shortcuts, so none of them are scroll intent.
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
-
-    const target = event.target;
-    if (isTextEntryTarget(target)) return;
-
-    // Anything that can still absorb the scroll gets to keep it.
-    const horizontal = HORIZONTAL_KEYS.has(event.key);
-    if (rootCanScroll(horizontal)) return;
-    if (hasScrollableAncestor(target, horizontal)) return;
-
-    event.preventDefault();
-  }, {capture: true, passive: false});
-})();</script><script data-bard-client-injected="true">
-let realOriginalGetUserMedia = null;
-if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-}
-
-(function() {
-  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
-    try {
-      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
-        get: function() {
-          return undefined; // Or throw an error
-        },
-        configurable: false
-      });
-    } catch (error) {
-      console.error("Error defining prototype getter:", error);
-    }
-  }
-})();
-
-(function() {
-  const pendingMediaResolvers = {};
-  let nextMediaPromiseId = 0;
-
-  function requestMediaPermissions(constraints) {
-    const mediaPromiseId = nextMediaPromiseId++;
-    const promise = new Promise((resolve, reject) => {
-      pendingMediaResolvers[mediaPromiseId] = (granted) => {
-        delete pendingMediaResolvers[mediaPromiseId];
-        resolve(granted);
-      };
-    });
-
-    window.parent.postMessage({
-      type: 'requestMediaPermission',
-      constraints: constraints,
-      promiseId: mediaPromiseId,
-    }, '*');
-
-    return promise;
-  }
-
-  let originalGetUserMedia = realOriginalGetUserMedia;
-
-  function interceptGetUserMedia() {
-    if (navigator.mediaDevices) {
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        value: function(constraints) {
-          return requestMediaPermissions(constraints).then((granted) => {
-            if (granted) {
-              if (originalGetUserMedia) {
-                return originalGetUserMedia(constraints);
-              } else {
-                throw new Error("Original getUserMedia not available.");
-              }
-            } else {
-              throw new DOMException('Permission denied', 'NotAllowedError');
-            }
-          });
-        },
-        writable: false,
-        configurable: false
-      });
-    }
-  }
-
-  interceptGetUserMedia();
-
-  const observer = new MutationObserver(function(mutationsList, observer) {
-    for (const mutation of mutationsList) {
-      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'childList' && mutation.addedNodes) {
-        mutation.addedNodes.forEach(node => {
-          if (node === navigator.mediaDevices) {
-            interceptGetUserMedia();
-          }
-        });
-      }
-    }
-  });
-
-  function interceptSpeechRecognition() {
-    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
-      return;
-    }
-
-    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    const SpeechRecognitionWrapper = function(...args) {
-      const recognizer = new OriginalSpeechRecognition(...args);
-      const originalStart = recognizer.start.bind(recognizer);
-
-      recognizer.start = function() {
-        requestMediaPermissions({ audio: true }).then(granted => {
-          if (granted) {
-            originalStart();
-          } else {
-            const errorEvent = new SpeechRecognitionErrorEvent('error');
-            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
-            recognizer.dispatchEvent(errorEvent);
-          }
-        });
-      };
-
-      return recognizer;
-    };
-
-    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
-    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
-
-    if (window.SpeechRecognition) {
-      window.SpeechRecognition = SpeechRecognitionWrapper;
-    }
-    if (window.webkitSpeechRecognition) {
-      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
-    }
-  }
-
-  interceptSpeechRecognition();
-
-  window.addEventListener('message', function(event) {
-    if (event.data) {
-      if (event.data.type === 'resolveMediaPermission') {
-        const { promiseId, granted } = event.data;
-        if (pendingMediaResolvers[promiseId]) {
-          pendingMediaResolvers[promiseId](granted);
-        }
-      }
-    }
-  });
-
-})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
-function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
-
- Copyright The Closure Library Authors.
- SPDX-License-Identifier: Apache-2.0
-*/
-function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
-let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
-null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
-G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
-16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
-(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
-(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
-url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
-</script><script data-bard-client-injected="true">((function(modelInformation) {
-  const originalFetch = window.fetch;
-  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
-  let googleLlmBaseApiUrls = [
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
-  ];
-  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-    );
-  });
-  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-
-  const pendingFetchResolvers = {};
-  let nextPromiseId = 0;
-
-  function handleStringInput(input, optionsArgument) {
-    const actualUrl = input;
-    const fetchCallArgs = [actualUrl, optionsArgument];
-    const effectiveOptions = optionsArgument || {};
-    const bodyForApiKeyCheck = effectiveOptions.body;
-    const bodyForPostMessage = effectiveOptions.body;
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  function handleRequestInput(input, optionsArgument) {
-    const actualUrl = input.url;
-    const fetchCallArgs = [input, optionsArgument];
-    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (optionsArgument) {
-      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
-      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
-      if ('body' in optionsArgument) {
-        bodyForApiKeyCheck = optionsArgument.body;
-        bodyForPostMessage = optionsArgument.body;
-      } else {
-        bodyForApiKeyCheck = undefined;
-        bodyForPostMessage = input.body;
-      }
-    } else {
-      bodyForApiKeyCheck = undefined;
-      bodyForPostMessage = input.body;
-    }
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  window.fetch = function(input, optionsArgument) {
-    let actualUrl;
-    let fetchCallArgs;
-    let effectiveOptions = {};
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (typeof input === 'string') {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
-    } else if (input instanceof Request) {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
-    } else {
-      return originalFetch.apply(window, [input, optionsArgument]);
-    }
-
-    effectiveOptions.method = effectiveOptions.method || 'GET';
-    if (!effectiveOptions.headers) {
-      effectiveOptions.headers = new Headers();
-    }
-
-
-    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
-      let apiKeyIsNull = true;
-
-      const regex = new RegExp("models/([^:]+)");
-      const modelNameMatch = actualUrl.match(regex);
-      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
-
-
-      try {
-        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
-        const apiKeyParam = urlObject.searchParams.get('key');
-        if (apiKeyParam) {
-          apiKeyIsNull = false;
-        }
-      } catch (e) {
-        // Continue checks even if URL parsing fails
-      }
-
-      if (apiKeyIsNull && effectiveOptions.headers) {
-        const h = new Headers(effectiveOptions.headers);
-        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
-        if (apiKeyHeaderValue) {
-          apiKeyIsNull = false;
-          return originalFetch.apply(window, fetchCallArgs);
-        }
-      }
-
-      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
-        try {
-          const bodyData = JSON.parse(bodyForApiKeyCheck);
-          if (bodyData && bodyData.apiKey) {
-            apiKeyIsNull = false;
-            return originalFetch.apply(window, fetchCallArgs);
-          }
-        } catch (e) {
-          // Ignore JSON parsing errors
-        }
-      }
-
-      if(apiKeyIsNull) {
-        const promiseId = nextPromiseId++;
-        const promise = new Promise((resolve) => {
-          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
-            delete pendingFetchResolvers[promiseId];
-            resolve(resolvedResponse);
-          };
-        });
-
-        let serializedBodyForPostMessage;
-        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
-            serializedBodyForPostMessage = bodyForPostMessage;
-        } else if (bodyForPostMessage instanceof ReadableStream) {
-            serializedBodyForPostMessage = null;
-        } else {
-            try {
-                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
-            } catch (e) {
-                serializedBodyForPostMessage = null;
-            }
-        }
-
-        const messageOptions = {
-            method: effectiveOptions.method,
-            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
-            body: serializedBodyForPostMessage
-        };
-
-        window.parent.postMessage({
-          type: 'requestFetch',
-          url: actualUrl,
-          modelName: modelName,
-          options: messageOptions,
-          promiseId: promiseId,
-        }, '*');
-
-        return promise;
-      }
-      return originalFetch.apply(window, fetchCallArgs);
-    }
-    return originalFetch.apply(window, fetchCallArgs);
-  };
-
-  window.addEventListener('message', function(event) {
-    if (event.data && event.data.type === 'resolveFetch') {
-      const { promiseId, response } = event.data;
-      if (pendingFetchResolvers[promiseId]) {
-        try {
-          const reconstructedResponse = new Response(response.body, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: new Headers(response.headers),
-          });
-          pendingFetchResolvers[promiseId](reconstructedResponse);
-        } catch (error) {
-          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
-        }
-      }
-    }
-  });
-
-}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
-  const OVERLAY_SELECTOR =
-    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
-
-  function isVisibleOverlay(element) {
-    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
-      return false;
-    }
-    if (window.getComputedStyle(element).visibility === 'hidden') {
-      return false;
-    }
-    for (let cur = element; cur; cur = cur.parentElement) {
-      if (window.getComputedStyle(cur).display === 'none') {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  function hasOpenOverlay() {
-    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
-    for (let i = 0; i < candidates.length; i++) {
-      if (isVisibleOverlay(candidates[i])) {
-        return true;
-      }
-    }
-    try {
-      if (document.querySelector('[popover]:popover-open')) {
-        return true;
-      }
-    } catch (e) {
-      // Ignore engines that do not support :popover-open.
-    }
-    return false;
-  }
-
-  function isNonEmptySearchInput(target) {
-    return (
-      Boolean(target) &&
-      target.tagName === 'INPUT' &&
-      typeof target.type === 'string' &&
-      target.type.toLowerCase() === 'search' &&
-      typeof target.value === 'string' &&
-      target.value.length > 0
-    );
-  }
-
-  function shouldIgnoreEscape(event) {
-    return (
-      event.key !== 'Escape' ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.isComposing ||
-      event.repeat ||
-      event.keyCode === 229 ||
-      isNonEmptySearchInput(event.target)
-    );
-  }
-
-  let shouldIgnoreCaptureState = false;
-
-  window.addEventListener(
-    'keydown',
-    function(event) {
-      if (event.key === 'Escape') {
-        shouldIgnoreCaptureState =
-          hasOpenOverlay() || isNonEmptySearchInput(event.target);
-      }
-    },
-    {capture: true},
-  );
-
-  window.addEventListener('keydown', function(event) {
-    if (
-      shouldIgnoreEscape(event) ||
-      event.defaultPrevented ||
-      shouldIgnoreCaptureState
-    ) {
-      return;
-    }
-    const wasBlockedOnCapture = shouldIgnoreCaptureState;
-    queueMicrotask(function() {
-      if (event.defaultPrevented || wasBlockedOnCapture) {
-        return;
-      }
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({'type': 'escapeKey'}, '*');
-      }
-    });
-  });
-})();</script><script data-bard-client-injected="true">(function() {
-  function normalizeSlug(str) {
-    try {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^p{L}p{N}s_-]/gu, '')
-        .replace(/s+/g, '-');
-    } catch (e) {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9s_-]/g, '')
-        .replace(/s+/g, '-');
-    }
-  }
-
-  function findTargetElement(hash) {
-    if (!hash || hash === '#') {
-      return null;
-    }
-    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
-    let decodedId = rawId;
-    try {
-      decodedId = decodeURIComponent(rawId);
-    } catch (e) {
-      // Ignore URI malformed errors.
-    }
-
-    // 1. Direct ID match (raw and decoded).
-    let target = document.getElementById(rawId) || document.getElementById(decodedId);
-    if (target) {
-      return target;
-    }
-
-    // 2. Name attribute match (<a name="...">).
-    try {
-      if (typeof CSS !== 'undefined' && CSS.escape) {
-        target =
-          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
-          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
-      } else {
-        const namedElements = document.getElementsByName(rawId);
-        if (namedElements && namedElements.length > 0) {
-          return namedElements[0];
-        }
-      }
-    } catch (e) {
-      // Ignore querySelector syntax errors.
-    }
-    if (target) {
-      return target;
-    }
-
-    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
-    const targetSlug = normalizeSlug(decodedId);
-    if (targetSlug) {
-      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-        if (normalizeSlug(heading.textContent || '') === targetSlug) {
-          return heading;
-        }
-      }
-    }
-
-    return null;
-  }
-
-  document.addEventListener('click', function(event) {
-    const target = event.target;
-    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
-    if (!anchor) {
-      return;
-    }
-
-    const href = anchor.getAttribute('href');
-    if (
-      !href ||
-      href.trim().toLowerCase().startsWith('javascript:') ||
-      anchor.hasAttribute('download')
-    ) {
-      return;
-    }
-
-    // Check if the link is an in-page hash / anchor link.
-    if (href.startsWith('#')) {
-      event.preventDefault();
-      const targetElement = findTargetElement(href);
-      if (targetElement) {
-        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-      }
-      return;
-    }
-
-    // Check if the URL has the same origin/pathname but with a hash.
-    try {
-      const url = new URL(anchor.href, window.location.href);
-      if (
-        url.hash &&
-        url.origin === window.location.origin &&
-        url.pathname === window.location.pathname
-      ) {
-        event.preventDefault();
-        const targetElement = findTargetElement(url.hash);
-        if (targetElement) {
-          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-        }
-        return;
-      }
-    } catch (e) {
-      // Fall through if URL parsing fails.
-    }
-
-    // For all external or full navigation links, prevent iframe-level navigation
-    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
-    // safely in a new tab/window.
-    if (anchor.target !== '_blank') {
-      event.preventDefault();
-      window.open(anchor.href, '_blank', 'noopener,noreferrer');
-    }
-  }, {capture: true});
-})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const originalConsoleLog = console.log;
-  const originalConsoleError = console.error;
-
-    /**
-   * Normalizes an error event or a promise rejection reason into a structured error object.
-   * @param {*} errorEventOrReason The error object or reason.
-   * @return {object} Structured error data { message, name, stack }.
-   */
-  function getErrorObject(errorEventOrReason) {
-    if (errorEventOrReason instanceof Error) {
-      return {
-        message: errorEventOrReason.message,
-        name: errorEventOrReason.name,
-        stack: errorEventOrReason.stack,
-      };
-    }
-    // Fallback for non-Error objects.
-    try {
-      return {
-        message: JSON.stringify(errorEventOrReason),
-        name: 'UnknownErrorType',
-        stack: null,
-      };
-    } catch (e) {
-      return {
-        message: String(errorEventOrReason),
-        name: 'UnknownErrorTypeNonStringifiable',
-        stack: null,
-      };
-    }
-  }
-
-  /**
-   * Converts an array of arguments (from log/error) into a single string.
-   * Handles Error objects specially to include their message and stack.
-   * @param {Array<*>} args - Arguments passed to console methods.
-   * @return {string} A string representation of the arguments.
-   */
-  function stringifyArgs(args) {
-    return args
-      .map((arg) => {
-        if (arg instanceof Error) {
-          const {message, stack} = arg;
-          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
-        }
-        if (typeof arg === 'object' && arg !== null) {
-          try {
-            return JSON.stringify(arg);
-          } catch (error) {
-            return '[Circular Object]';
-          }
-        } else {
-          return String(arg);
-        }
-      })
-      .join(' ');
-  }
-
-  console.log = function(...args) {
-    const logString = stringifyArgs(args);
-    window.parent.postMessage({ type: 'log', message: logString }, '*');
-    originalConsoleLog.apply(console, args);
-  };
-
-  console.error = function(...args) {
-    let errorData;
-    if (args.length > 0 && args[0] instanceof Error) {
-      const err = args[0];
-      // If the first arg is an Error, capture its details.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        ...getErrorObject(err),
-        rawArgsString: stringifyArgs(args.slice(1)),
-        timestamp: new Date().toISOString(),
-      };
-    } else {
-      // If not an Error object, treat all args as a general error message.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        message: stringifyArgs(args),
-        name: 'ConsoleLoggedError',
-        stack: null,
-        timestamp: new Date().toISOString(),
-      };
-    }
-    window.parent.postMessage(errorData, '*');
-    originalConsoleError.apply(console, args);
-  };
-
-  // Listen for global unhandled synchronous errors.
-  window.addEventListener('error', function(event) {
-    const errorDetails = event.error ? getErrorObject(event.error) : {
-      message: event.message,
-      name: 'GlobalError',
-      stack: null,
-      filename: event.filename,
-      lineno: event.lineno,
-      colno: event.colno,
-    };
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'global',
-      ...errorDetails,
-      message: errorDetails.message || event.message,
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-  // Listen for unhandled promise rejections (asynchronous errors).
-  window.addEventListener('unhandledrejection', function(event) {
-    const errorDetails = getErrorObject(event.reason);
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'unhandledrejection',
-      ...errorDetails,
-      message: errorDetails.message || 'Unhandled Promise Rejection',
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-})();</script>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BHU CAS Precis Sheet Studio — Free OCR &amp; Auto Generator</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js" crossorigin="anonymous"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js" crossorigin="anonymous"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
@@ -1072,7 +309,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       }
     }
   </style>
-<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.inset-4{inset:1rem}.bottom-0{bottom:0px}.bottom-2\.5{bottom:0.625rem}.bottom-4{bottom:1rem}.left-0{left:0px}.left-1\/2{left:50%}.left-2\.5{left:0.625rem}.right-0{right:0px}.right-2\.5{right:0.625rem}.right-4{right:1rem}.top-0{top:0px}.top-1\/2{top:50%}.top-2\.5{top:0.625rem}.z-30{z-index:30}.z-50{z-index:50}.z-\[60\]{z-index:60}.mx-auto{margin-left:auto;margin-right:auto}.mb-0\.5{margin-bottom:0.125rem}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-1\.5{margin-top:0.375rem}.block{display:block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-1\.5{height:0.375rem}.h-10{height:2.5rem}.h-12{height:3rem}.h-2{height:0.5rem}.h-3{height:0.75rem}.h-3\.5{height:0.875rem}.h-4{height:1rem}.h-56{height:14rem}.h-8{height:2rem}.h-9{height:2.25rem}.h-full{height:100%}.h-px{height:1px}.max-h-40{max-height:10rem}.max-h-\[52vh\]{max-height:52vh}.max-h-\[64vh\]{max-height:64vh}.max-h-\[88vh\]{max-height:88vh}.max-h-\[90vh\]{max-height:90vh}.max-h-\[92vh\]{max-height:92vh}.max-h-\[94vh\]{max-height:94vh}.min-h-screen{min-height:100vh}.min-h-\[270px\]{min-height:270px}.min-h-\[70vh\]{min-height:70vh}.w-10{width:2.5rem}.w-12{width:3rem}.w-2{width:0.5rem}.w-24{width:6rem}.w-28{width:7rem}.w-3{width:0.75rem}.w-3\.5{width:0.875rem}.w-4{width:1rem}.w-8{width:2rem}.w-9{width:2.25rem}.w-full{width:100%}.w-px{width:1px}.min-w-0{min-width:0px}.min-w-\[60px\]{min-width:60px}.max-w-2xl{max-width:42rem}.max-w-3xl{max-width:48rem}.max-w-4xl{max-width:56rem}.max-w-\[1600px\]{max-width:1600px}.max-w-\[180px\]{max-width:180px}.max-w-\[190px\]{max-width:190px}.max-w-lg{max-width:32rem}.max-w-md{max-width:28rem}.max-w-sm{max-width:24rem}.max-w-xl{max-width:36rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.-translate-x-1\/2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.-translate-y-1\/2{--tw-translate-y:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@keyframes spin{to{transform:rotate(360deg)}}.animate-spin{animation:spin 1s linear infinite}.cursor-pointer{cursor:pointer}.list-decimal{list-style-type:decimal}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-end{align-items:flex-end}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.space-y-0\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.125rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.125rem * var(--tw-space-y-reverse))}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-slate-100 > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(241 245 249 / var(--tw-divide-opacity, 1))}.divide-slate-200 > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(226 232 240 / var(--tw-divide-opacity, 1))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-nowrap{white-space:nowrap}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-2{border-width:2px}.border-4{border-width:4px}.border-b{border-bottom-width:1px}.border-b-2{border-bottom-width:2px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-dashed{border-style:dashed}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-amber-400\/40{border-color:rgb(251 191 36 / 0.4)}.border-blue-200{--tw-border-opacity:1;border-color:rgb(191 219 254 / var(--tw-border-opacity, 1))}.border-blue-300{--tw-border-opacity:1;border-color:rgb(147 197 253 / var(--tw-border-opacity, 1))}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.border-emerald-300{--tw-border-opacity:1;border-color:rgb(110 231 183 / var(--tw-border-opacity, 1))}.border-emerald-400{--tw-border-opacity:1;border-color:rgb(52 211 153 / var(--tw-border-opacity, 1))}.border-emerald-500\/40{border-color:rgb(16 185 129 / 0.4)}.border-emerald-500\/60{border-color:rgb(16 185 129 / 0.6)}.border-indigo-200{--tw-border-opacity:1;border-color:rgb(199 210 254 / var(--tw-border-opacity, 1))}.border-indigo-600{--tw-border-opacity:1;border-color:rgb(79 70 229 / var(--tw-border-opacity, 1))}.border-indigo-700{--tw-border-opacity:1;border-color:rgb(67 56 202 / var(--tw-border-opacity, 1))}.border-purple-200{--tw-border-opacity:1;border-color:rgb(233 213 255 / var(--tw-border-opacity, 1))}.border-purple-300{--tw-border-opacity:1;border-color:rgb(216 180 254 / var(--tw-border-opacity, 1))}.border-rose-300{--tw-border-opacity:1;border-color:rgb(253 164 175 / var(--tw-border-opacity, 1))}.border-slate-200{--tw-border-opacity:1;border-color:rgb(226 232 240 / var(--tw-border-opacity, 1))}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.border-slate-500{--tw-border-opacity:1;border-color:rgb(100 116 139 / var(--tw-border-opacity, 1))}.border-slate-600{--tw-border-opacity:1;border-color:rgb(71 85 105 / var(--tw-border-opacity, 1))}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.border-transparent{border-color:transparent}.border-t-transparent{border-top-color:transparent}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-amber-500{--tw-bg-opacity:1;background-color:rgb(245 158 11 / var(--tw-bg-opacity, 1))}.bg-amber-500\/20{background-color:rgb(245 158 11 / 0.2)}.bg-amber-600{--tw-bg-opacity:1;background-color:rgb(217 119 6 / var(--tw-bg-opacity, 1))}.bg-amber-700{--tw-bg-opacity:1;background-color:rgb(180 83 9 / var(--tw-bg-opacity, 1))}.bg-black{--tw-bg-opacity:1;background-color:rgb(0 0 0 / var(--tw-bg-opacity, 1))}.bg-black\/75{background-color:rgb(0 0 0 / 0.75)}.bg-blue-50{--tw-bg-opacity:1;background-color:rgb(239 246 255 / var(--tw-bg-opacity, 1))}.bg-blue-600{--tw-bg-opacity:1;background-color:rgb(37 99 235 / var(--tw-bg-opacity, 1))}.bg-blue-700{--tw-bg-opacity:1;background-color:rgb(29 78 216 / var(--tw-bg-opacity, 1))}.bg-blue-950{--tw-bg-opacity:1;background-color:rgb(23 37 84 / var(--tw-bg-opacity, 1))}.bg-cyan-600{--tw-bg-opacity:1;background-color:rgb(8 145 178 / var(--tw-bg-opacity, 1))}.bg-cyan-950{--tw-bg-opacity:1;background-color:rgb(8 51 68 / var(--tw-bg-opacity, 1))}.bg-emerald-400{--tw-bg-opacity:1;background-color:rgb(52 211 153 / var(--tw-bg-opacity, 1))}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-emerald-600{--tw-bg-opacity:1;background-color:rgb(5 150 105 / var(--tw-bg-opacity, 1))}.bg-emerald-700{--tw-bg-opacity:1;background-color:rgb(4 120 87 / var(--tw-bg-opacity, 1))}.bg-emerald-900{--tw-bg-opacity:1;background-color:rgb(6 78 59 / var(--tw-bg-opacity, 1))}.bg-indigo-200{--tw-bg-opacity:1;background-color:rgb(199 210 254 / var(--tw-bg-opacity, 1))}.bg-indigo-50{--tw-bg-opacity:1;background-color:rgb(238 242 255 / var(--tw-bg-opacity, 1))}.bg-indigo-600{--tw-bg-opacity:1;background-color:rgb(79 70 229 / var(--tw-bg-opacity, 1))}.bg-indigo-700{--tw-bg-opacity:1;background-color:rgb(67 56 202 / var(--tw-bg-opacity, 1))}.bg-indigo-900{--tw-bg-opacity:1;background-color:rgb(49 46 129 / var(--tw-bg-opacity, 1))}.bg-indigo-950\/75{background-color:rgb(30 27 75 / 0.75)}.bg-lime-600{--tw-bg-opacity:1;background-color:rgb(101 163 13 / var(--tw-bg-opacity, 1))}.bg-purple-50{--tw-bg-opacity:1;background-color:rgb(250 245 255 / var(--tw-bg-opacity, 1))}.bg-purple-600{--tw-bg-opacity:1;background-color:rgb(147 51 234 / var(--tw-bg-opacity, 1))}.bg-purple-700{--tw-bg-opacity:1;background-color:rgb(126 34 206 / var(--tw-bg-opacity, 1))}.bg-purple-900{--tw-bg-opacity:1;background-color:rgb(88 28 135 / var(--tw-bg-opacity, 1))}.bg-rose-50{--tw-bg-opacity:1;background-color:rgb(255 241 242 / var(--tw-bg-opacity, 1))}.bg-rose-600{--tw-bg-opacity:1;background-color:rgb(225 29 72 / var(--tw-bg-opacity, 1))}.bg-rose-900{--tw-bg-opacity:1;background-color:rgb(136 19 55 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-slate-300\/60{background-color:rgb(203 213 225 / 0.6)}.bg-slate-50{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.bg-slate-700{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.bg-slate-800{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.bg-slate-900{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.bg-slate-900\/95{background-color:rgb(15 23 42 / 0.95)}.bg-slate-950\/75{background-color:rgb(2 6 23 / 0.75)}.bg-slate-950\/80{background-color:rgb(2 6 23 / 0.8)}.bg-teal-600{--tw-bg-opacity:1;background-color:rgb(13 148 136 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.object-contain{object-fit:contain}.p-1{padding:0.25rem}.p-10{padding:2.5rem}.p-2{padding:0.5rem}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.pb-1{padding-bottom:0.25rem}.pl-4{padding-left:1rem}.pl-5{padding-left:1.25rem}.pt-1{padding-top:0.25rem}.pt-1\.5{padding-top:0.375rem}.pt-2{padding-top:0.5rem}.text-left{text-align:left}.text-center{text-align:center}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-4xl{font-size:2.25rem;line-height:2.5rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-tight{line-height:1.25}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.text-amber-200{--tw-text-opacity:1;color:rgb(253 230 138 / var(--tw-text-opacity, 1))}.text-amber-300{--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.text-amber-400{--tw-text-opacity:1;color:rgb(251 191 36 / var(--tw-text-opacity, 1))}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-blue-800{--tw-text-opacity:1;color:rgb(30 64 175 / var(--tw-text-opacity, 1))}.text-blue-900{--tw-text-opacity:1;color:rgb(30 58 138 / var(--tw-text-opacity, 1))}.text-cyan-300{--tw-text-opacity:1;color:rgb(103 232 249 / var(--tw-text-opacity, 1))}.text-emerald-200{--tw-text-opacity:1;color:rgb(167 243 208 / var(--tw-text-opacity, 1))}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-emerald-600{--tw-text-opacity:1;color:rgb(5 150 105 / var(--tw-text-opacity, 1))}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-emerald-800{--tw-text-opacity:1;color:rgb(6 95 70 / var(--tw-text-opacity, 1))}.text-emerald-900{--tw-text-opacity:1;color:rgb(6 78 59 / var(--tw-text-opacity, 1))}.text-indigo-100{--tw-text-opacity:1;color:rgb(224 231 255 / var(--tw-text-opacity, 1))}.text-indigo-600{--tw-text-opacity:1;color:rgb(79 70 229 / var(--tw-text-opacity, 1))}.text-indigo-700{--tw-text-opacity:1;color:rgb(67 56 202 / var(--tw-text-opacity, 1))}.text-indigo-800{--tw-text-opacity:1;color:rgb(55 48 163 / var(--tw-text-opacity, 1))}.text-indigo-900{--tw-text-opacity:1;color:rgb(49 46 129 / var(--tw-text-opacity, 1))}.text-indigo-950{--tw-text-opacity:1;color:rgb(30 27 75 / var(--tw-text-opacity, 1))}.text-lime-300{--tw-text-opacity:1;color:rgb(190 242 100 / var(--tw-text-opacity, 1))}.text-lime-400{--tw-text-opacity:1;color:rgb(163 230 53 / var(--tw-text-opacity, 1))}.text-purple-700{--tw-text-opacity:1;color:rgb(126 34 206 / var(--tw-text-opacity, 1))}.text-purple-900{--tw-text-opacity:1;color:rgb(88 28 135 / var(--tw-text-opacity, 1))}.text-red-600{--tw-text-opacity:1;color:rgb(220 38 38 / var(--tw-text-opacity, 1))}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-rose-300{--tw-text-opacity:1;color:rgb(253 164 175 / var(--tw-text-opacity, 1))}.text-rose-800{--tw-text-opacity:1;color:rgb(159 18 57 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-slate-900{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.text-slate-950{--tw-text-opacity:1;color:rgb(2 6 23 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.opacity-60{opacity:0.6}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-200{transition-duration:200ms}.hover\:bg-amber-100:hover{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-400:hover{--tw-bg-opacity:1;background-color:rgb(251 191 36 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-500:hover{--tw-bg-opacity:1;background-color:rgb(245 158 11 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-600:hover{--tw-bg-opacity:1;background-color:rgb(217 119 6 / var(--tw-bg-opacity, 1))}.hover\:bg-blue-100:hover{--tw-bg-opacity:1;background-color:rgb(219 234 254 / var(--tw-bg-opacity, 1))}.hover\:bg-blue-500:hover{--tw-bg-opacity:1;background-color:rgb(59 130 246 / var(--tw-bg-opacity, 1))}.hover\:bg-blue-600:hover{--tw-bg-opacity:1;background-color:rgb(37 99 235 / var(--tw-bg-opacity, 1))}.hover\:bg-blue-900:hover{--tw-bg-opacity:1;background-color:rgb(30 58 138 / var(--tw-bg-opacity, 1))}.hover\:bg-cyan-500:hover{--tw-bg-opacity:1;background-color:rgb(6 182 212 / var(--tw-bg-opacity, 1))}.hover\:bg-cyan-900:hover{--tw-bg-opacity:1;background-color:rgb(22 78 99 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-100:hover{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-500:hover{--tw-bg-opacity:1;background-color:rgb(16 185 129 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-600:hover{--tw-bg-opacity:1;background-color:rgb(5 150 105 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-800:hover{--tw-bg-opacity:1;background-color:rgb(6 95 70 / var(--tw-bg-opacity, 1))}.hover\:bg-indigo-100:hover{--tw-bg-opacity:1;background-color:rgb(224 231 255 / var(--tw-bg-opacity, 1))}.hover\:bg-indigo-500:hover{--tw-bg-opacity:1;background-color:rgb(99 102 241 / var(--tw-bg-opacity, 1))}.hover\:bg-indigo-600:hover{--tw-bg-opacity:1;background-color:rgb(79 70 229 / var(--tw-bg-opacity, 1))}.hover\:bg-indigo-800:hover{--tw-bg-opacity:1;background-color:rgb(55 48 163 / var(--tw-bg-opacity, 1))}.hover\:bg-lime-500:hover{--tw-bg-opacity:1;background-color:rgb(132 204 22 / var(--tw-bg-opacity, 1))}.hover\:bg-purple-500:hover{--tw-bg-opacity:1;background-color:rgb(168 85 247 / var(--tw-bg-opacity, 1))}.hover\:bg-purple-600:hover{--tw-bg-opacity:1;background-color:rgb(147 51 234 / var(--tw-bg-opacity, 1))}.hover\:bg-purple-800:hover{--tw-bg-opacity:1;background-color:rgb(107 33 168 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-100:hover{--tw-bg-opacity:1;background-color:rgb(255 228 230 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-500:hover{--tw-bg-opacity:1;background-color:rgb(244 63 94 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-800:hover{--tw-bg-opacity:1;background-color:rgb(159 18 57 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-100:hover{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-50:hover{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-600:hover{--tw-bg-opacity:1;background-color:rgb(71 85 105 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-700:hover{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-800:hover{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.hover\:bg-teal-500:hover{--tw-bg-opacity:1;background-color:rgb(20 184 166 / var(--tw-bg-opacity, 1))}.hover\:text-slate-900:hover{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.hover\:underline:hover{-webkit-text-decoration-line:underline;text-decoration-line:underline}.focus\:bg-white:focus{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}@media (min-width: 640px){.sm\:inset-6{inset:1.5rem}.sm\:col-span-2{grid-column:span 2 / span 2}.sm\:inline{display:inline}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.sm\:grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.sm\:grid-cols-6{grid-template-columns:repeat(6, minmax(0, 1fr))}.sm\:gap-2{gap:0.5rem}.sm\:p-4{padding:1rem}.sm\:px-4{padding-left:1rem;padding-right:1rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}}@media (min-width: 768px){.md\:inline{display:inline}.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}@media (min-width: 1280px){.xl\:col-span-5{grid-column:span 5 / span 5}.xl\:col-span-7{grid-column:span 7 / span 7}.xl\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}}</style></head>
+</head>
 <body class="min-h-screen flex flex-col">
 
   <!-- TOP HEADER BAR -->
@@ -1090,53 +327,53 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
       <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
         <button id="btnOpenCamera" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-xs font-medium transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="camera" class="lucide lucide-camera w-3.5 h-3.5"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg>
+          <i data-lucide="camera" class="w-3.5 h-3.5"></i>
           <span>Live Scan</span>
         </button>
         <label title="Open phone camera directly (works even in restricted views)" class="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-teal-600 hover:bg-teal-500 text-xs font-medium cursor-pointer transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="smartphone" class="lucide lucide-smartphone w-3.5 h-3.5"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></svg>
+          <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
           <span class="hidden sm:inline">Phone Cam</span>
-          <input id="nativeCamInput" type="file" accept="image/*" capture="environment" multiple="" class="hidden">
+          <input id="nativeCamInput" type="file" accept="image/*" capture="environment" multiple class="hidden" />
         </label>
         <button id="btnOpenAi" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-purple-600 hover:bg-purple-500 text-xs font-medium transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="sparkles" class="lucide lucide-sparkles w-3.5 h-3.5"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path></svg>
+          <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
           <span>Free AI</span>
         </button>
         <button id="btnOpenAudit" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-xs font-medium transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="shield-check" class="lucide lucide-shield-check w-3.5 h-3.5"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg>
+          <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
           <span>Audit</span>
         </button>
         <button id="btnOpenScoreCalc" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-medium transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="calculator" class="lucide lucide-calculator w-3.5 h-3.5"><rect width="16" height="20" x="4" y="2" rx="2"></rect><line x1="8" x2="16" y1="6" y2="6"></line><line x1="16" x2="16" y1="14" y2="18"></line><path d="M16 10h.01"></path><path d="M12 10h.01"></path><path d="M8 10h.01"></path><path d="M12 14h.01"></path><path d="M8 14h.01"></path><path d="M12 18h.01"></path><path d="M8 18h.01"></path></svg>
+          <i data-lucide="calculator" class="w-3.5 h-3.5"></i>
           <span class="hidden sm:inline">Score Calc</span>
         </button>
         <button id="btnOpenRowCounter" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-lime-600 hover:bg-lime-500 text-xs font-medium transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="list-ordered" class="lucide lucide-list-ordered w-3.5 h-3.5"><path d="M10 12h11"></path><path d="M10 18h11"></path><path d="M10 6h11"></path><path d="M4 10h2"></path><path d="M4 6h1v4"></path><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"></path></svg>
+          <i data-lucide="list-ordered" class="w-3.5 h-3.5"></i>
           <span class="hidden sm:inline">Row Count</span>
         </button>
         <button id="btnOpenDashboard" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 text-xs font-medium transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="bar-chart-3" class="lucide lucide-bar-chart-3 w-3.5 h-3.5"><path d="M3 3v16a2 2 0 0 0 2 2h16"></path><path d="M18 17V9"></path><path d="M13 17V5"></path><path d="M8 17v-3"></path></svg>
+          <i data-lucide="bar-chart-3" class="w-3.5 h-3.5"></i>
           <span class="hidden sm:inline">Analytics</span>
         </button>
         <button id="btnOpenDeploy" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-500 text-xs font-medium transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="globe" class="lucide lucide-globe w-3.5 h-3.5"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg>
+          <i data-lucide="globe" class="w-3.5 h-3.5"></i>
           <span class="hidden md:inline">GitHub Pages</span>
         </button>
         <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium cursor-pointer transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="upload" class="lucide lucide-upload w-3.5 h-3.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" x2="12" y1="3" y2="15"></line></svg>
+          <i data-lucide="upload" class="w-3.5 h-3.5"></i>
           <span>Upload PDF / DOCX / Img</span>
-          <input id="fileInput" type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp" multiple="" class="hidden">
+          <input id="fileInput" type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp" multiple class="hidden" />
         </label>
         <button id="btnExportWord" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-700 hover:bg-slate-600 text-xs font-medium transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="file-text" class="lucide lucide-file-text w-3.5 h-3.5"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
+          <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
           <span>Export .doc</span>
         </button>
         <button id="btnExportCsv" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-700 hover:bg-slate-600 text-xs font-medium transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="table" class="lucide lucide-table w-3.5 h-3.5"><path d="M12 3v18"></path><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M3 9h18"></path><path d="M3 15h18"></path></svg>
+          <i data-lucide="table" class="w-3.5 h-3.5"></i>
           <span>CSV</span>
         </button>
         <button id="btnPrint" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="printer" class="lucide lucide-printer w-3.5 h-3.5"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"></path><rect x="6" y="14" width="12" height="8" rx="1"></rect></svg>
+          <i data-lucide="printer" class="w-3.5 h-3.5"></i>
           <span>Print / A4 PDF</span>
         </button>
       </div>
@@ -1168,33 +405,33 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       <!-- Batch Bar -->
       <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-3">
         <div class="flex items-center justify-between gap-2 mb-2">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Candidate Batch (<span id="batchCount">2</span>)</span>
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Candidate Batch (<span id="batchCount">0</span>)</span>
           <div class="flex items-center gap-1.5">
             <button id="btnAddCandidate" class="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 text-white text-[11px] font-medium hover:bg-slate-700">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="plus" class="lucide lucide-plus w-3 h-3"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg> New
+              <i data-lucide="plus" class="w-3 h-3"></i> New
             </button>
             <button id="btnDupCandidate" class="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 text-slate-700 text-[11px] font-medium hover:bg-slate-50">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="copy" class="lucide lucide-copy w-3 h-3"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg> Clone
+              <i data-lucide="copy" class="w-3 h-3"></i> Clone
             </button>
             <label title="Import multiple candidates from CSV (Excel export)" class="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-300 bg-emerald-50 text-emerald-800 text-[11px] font-medium hover:bg-emerald-100 cursor-pointer">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="file-spreadsheet" class="lucide lucide-file-spreadsheet w-3 h-3"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M8 13h2"></path><path d="M14 13h2"></path><path d="M8 17h2"></path><path d="M14 17h2"></path></svg> CSV In
-              <input id="csvImportInput" type="file" accept=".csv" class="hidden">
+              <i data-lucide="file-spreadsheet" class="w-3 h-3"></i> CSV In
+              <input id="csvImportInput" type="file" accept=".csv" class="hidden" />
             </label>
             <button id="btnSaveJson" title="Backup batch as JSON" class="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 text-slate-700 text-[11px] font-medium hover:bg-slate-50">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="download" class="lucide lucide-download w-3 h-3"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" x2="12" y1="15" y2="3"></line></svg> JSON
+              <i data-lucide="download" class="w-3 h-3"></i> JSON
             </button>
             <label title="Load batch JSON" class="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 text-slate-700 text-[11px] font-medium hover:bg-slate-50 cursor-pointer">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="folder-open" class="lucide lucide-folder-open w-3 h-3"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg>
-              <input id="jsonInput" type="file" accept=".json" class="hidden">
+              <i data-lucide="folder-open" class="w-3 h-3"></i>
+              <input id="jsonInput" type="file" accept=".json" class="hidden" />
             </label>
           </div>
         </div>
         <div class="mb-2 flex items-center gap-1.5">
-          <input id="inpBatchSearch" type="text" placeholder="Search batch by name, category, level..." class="flex-1 rounded border border-slate-300 px-2 py-1 text-[11px] bg-slate-50 focus:bg-white">
+          <input id="inpBatchSearch" type="text" placeholder="Search batch by name, category, level..." class="flex-1 rounded border border-slate-300 px-2 py-1 text-[11px] bg-slate-50 focus:bg-white" />
           <button id="btnExportSummaryDoc" title="Export Comparative Committee Summary (.doc)" class="px-2 py-1 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-semibold hover:bg-indigo-100 whitespace-nowrap">Summary .doc</button>
           <button id="btnExportCoverNote" title="Generate Official BHU RAC File Noting / Minutes (.doc)" class="px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-semibold hover:bg-emerald-100 whitespace-nowrap">Note .doc</button>
         </div>
-        <div id="batchList" class="flex flex-wrap gap-1.5"><button class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition bg-indigo-700 text-white border-indigo-700 shadow-sm">1. Dr. Pushpa Kumari – MM</button><button class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100">2. Dr. Rajeev Kumar Sriva</button></div>
+        <div id="batchList" class="flex flex-wrap gap-1.5"></div>
       </div>
 
       <!-- Print Layout & OCR Settings -->
@@ -1237,23 +474,23 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       <div class="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div class="flex items-center gap-3 flex-wrap">
           <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
-            <input id="chkRedHighlight" type="checkbox" checked="" class="rounded border-slate-300 text-red-600">
+            <input id="chkRedHighlight" type="checkbox" checked class="rounded border-slate-300 text-red-600" />
             Red Scores/Papers
           </label>
           <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
-            <input id="chkCompact" type="checkbox" class="rounded border-slate-300 text-indigo-600">
+            <input id="chkCompact" type="checkbox" class="rounded border-slate-300 text-indigo-600" />
             Compact Fit
           </label>
           <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
-            <input id="chkHeaderAll" type="checkbox" class="rounded border-slate-300 text-indigo-600">
+            <input id="chkHeaderAll" type="checkbox" class="rounded border-slate-300 text-indigo-600" />
             Title on Every Page
           </label>
           <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
-            <input id="chkQr" type="checkbox" class="rounded border-slate-300 text-emerald-600">
+            <input id="chkQr" type="checkbox" class="rounded border-slate-300 text-emerald-600" />
             QR Verify
           </label>
           <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
-            <input id="chkSignatures" type="checkbox" class="rounded border-slate-300 text-slate-700">
+            <input id="chkSignatures" type="checkbox" class="rounded border-slate-300 text-slate-700" />
             Signatures
           </label>
           <select id="selWatermark" class="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
@@ -1263,15 +500,15 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <option value="CONFIDENTIAL">CONFIDENTIAL</option>
             <option value="BHU RAC">BHU RAC</option>
           </select>
-          <input id="inpRefNo" type="text" placeholder="Ref No. (opt)" class="w-24 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px]">
+          <input id="inpRefNo" type="text" placeholder="Ref No. (opt)" class="w-24 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px]" />
           <button id="btnVoiceDictate" type="button" title="Voice-to-text dictation into Committee Remarks" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-rose-300 bg-rose-50 text-rose-800 text-[10px] font-semibold hover:bg-rose-100">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="mic" class="lucide lucide-mic w-3 h-3"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" x2="12" y1="19" y2="22"></line></svg> Dictate
+            <i data-lucide="mic" class="w-3 h-3"></i> Dictate
           </button>
           <button id="btnBatchPreflight" type="button" title="Audit all candidates in batch before printing" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-900 text-[10px] font-semibold hover:bg-amber-100">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="clipboard-check" class="lucide lucide-clipboard-check w-3 h-3"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="m9 14 2 2 4-4"></path></svg> Batch Check
+            <i data-lucide="clipboard-check" class="w-3 h-3"></i> Batch Check
           </button>
           <button id="btnOpenUgcRules" type="button" title="Compare UGC 2010 vs 2016 vs 2018 rules" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-blue-300 bg-blue-50 text-blue-900 text-[10px] font-semibold hover:bg-blue-100">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="book-open" class="lucide lucide-book-open w-3 h-3"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg> UGC Rules
+            <i data-lucide="book-open" class="w-3 h-3"></i> UGC Rules
           </button>
         </div>
         <button id="btnToggleApiKey" class="text-indigo-700 hover:underline font-medium">OCR.space Key</button>
@@ -1280,7 +517,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       <div id="apiKeyPanel" class="hidden bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs">
         <label class="block font-semibold text-amber-900 mb-1">Optional Free OCR.space API Key (25,000 req/month free)</label>
         <div class="flex gap-2">
-          <input id="inpOcrKey" type="text" placeholder="Leave blank to use public key / offline Tesseract.js" class="flex-1 rounded border border-amber-300 px-2 py-1 text-xs bg-white">
+          <input id="inpOcrKey" type="text" placeholder="Leave blank to use public key / offline Tesseract.js" class="flex-1 rounded border border-amber-300 px-2 py-1 text-xs bg-white" />
           <button id="btnSaveOcrKey" class="px-2.5 py-1 rounded bg-amber-600 text-white font-medium hover:bg-amber-500">Save</button>
         </div>
       </div>
@@ -1288,10 +525,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       <!-- EDITOR TABS -->
       <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="flex border-b border-slate-200 bg-slate-50 text-xs font-semibold overflow-x-auto">
-          <button data-tab="general" class="tab-btn px-3 py-2.5 border-b-2 whitespace-nowrap border-indigo-700 text-indigo-700 bg-white">General &amp; Header</button>
+          <button data-tab="general" class="tab-btn px-3 py-2.5 border-b-2 border-indigo-700 text-indigo-700 bg-white whitespace-nowrap">General &amp; Header</button>
           <button data-tab="academic" class="tab-btn px-3 py-2.5 border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Qualifications &amp; Exp.</button>
-          <button data-tab="scores" class="tab-btn px-3 py-2.5 border-b-2 hover:text-slate-900 whitespace-nowrap border-transparent text-slate-600">Scores / Achievements</button>
-          <button data-tab="rawocr" class="tab-btn px-3 py-2.5 border-b-2 hover:text-slate-900 whitespace-nowrap border-transparent text-slate-600">Raw OCR Text</button>
+          <button data-tab="scores" class="tab-btn px-3 py-2.5 border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Scores / Achievements</button>
+          <button data-tab="rawocr" class="tab-btn px-3 py-2.5 border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap">Raw OCR Text</button>
         </div>
 
         <div class="p-3.5 max-h-[64vh] overflow-y-auto space-y-3 text-xs" id="editorBody">
@@ -1300,7 +537,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div class="sm:col-span-2">
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Sheet Heading Line (For Promotion as ...)</label>
-                <input data-field="sheetSubtitle" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="For Promotion as Professor (Academic Level-14) under CAS">
+                <input data-field="sheetSubtitle" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="For Promotion as Professor (Academic Level-14) under CAS" />
               </div>
               <div class="sm:col-span-2">
                 <div class="flex items-center justify-between mb-0.5 gap-2">
@@ -1321,19 +558,19 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                     <option value="University Sports Board, Banaras Hindu University">University Sports Board</option>
                   </select>
                 </div>
-                <input data-field="sheetDept" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Department of Home Science, Mahila Mahavidyalaya, Banaras Hindu University">
+                <input data-field="sheetDept" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Department of Home Science, Mahila Mahavidyalaya, Banaras Hindu University" />
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Sr. No. in Batch</label>
-                <input data-field="serial" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5">
+                <input data-field="serial" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" />
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Candidate Name (with suffix if any)</label>
-                <input data-field="name" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Dr. Pushpa Kumari – MMV">
+                <input data-field="name" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Dr. Pushpa Kumari – MMV" />
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Date of Birth</label>
-                <input data-field="dob" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="30.11.1979">
+                <input data-field="dob" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="30.11.1979" />
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Category</label>
@@ -1347,23 +584,23 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
               </div>
               <div class="sm:col-span-2">
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Applicant for Position &amp; Academic Level / AGP</label>
-                <input data-field="positionApplied" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Professor (Academic Level-14)">
+                <input data-field="positionApplied" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Professor (Academic Level-14)" />
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Date of Last Appt./Promotion</label>
-                <input data-field="lastPromotionDate" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="27.11.2020">
+                <input data-field="lastPromotionDate" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="27.11.2020" />
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Date of Eligibility</label>
-                <input data-field="eligibilityDate" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="27.11.2023">
+                <input data-field="eligibilityDate" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="27.11.2023" />
               </div>
               <div class="sm:col-span-2">
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Assessment Period</label>
-                <input data-field="assessmentPeriod" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="27.11.2020 to 26.11.2023">
+                <input data-field="assessmentPeriod" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="27.11.2020 to 26.11.2023" />
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">UGC Regulations</label>
-                <input data-field="regulations" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="2018">
+                <input data-field="regulations" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="2018" />
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Screening Committee Rec. (Yes/No)</label>
@@ -1385,9 +622,9 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                 <select id="qbDeg" class="rounded border border-slate-300 px-1.5 py-1 text-[10px] bg-white">
                   <option>H.S.</option><option>Inter./+2</option><option>Graduation</option><option>Professional Graduation</option><option>Post Graduation</option><option>NET</option><option>JRF</option><option>M.Phil.</option><option>Ph.D.</option><option>D.Sc./D.Lit.</option>
                 </select>
-                <input id="qbBoard" type="text" placeholder="Board/Univ." class="rounded border border-slate-300 px-1.5 py-1 text-[10px] bg-white">
-                <input id="qbYear" type="text" placeholder="Year" class="rounded border border-slate-300 px-1.5 py-1 text-[10px] bg-white">
-                <input id="qbPct" type="text" placeholder="% / CGPA" class="rounded border border-slate-300 px-1.5 py-1 text-[10px] bg-white">
+                <input id="qbBoard" type="text" placeholder="Board/Univ." class="rounded border border-slate-300 px-1.5 py-1 text-[10px] bg-white" />
+                <input id="qbYear" type="text" placeholder="Year" class="rounded border border-slate-300 px-1.5 py-1 text-[10px] bg-white" />
+                <input id="qbPct" type="text" placeholder="% / CGPA" class="rounded border border-slate-300 px-1.5 py-1 text-[10px] bg-white" />
                 <select id="qbDiv" class="rounded border border-slate-300 px-1.5 py-1 text-[10px] bg-white">
                   <option value="1st">Div – 1st</option><option value="2nd">Div – 2nd</option><option value="3rd">Div – 3rd</option><option value="">No Div.</option>
                 </select>
@@ -1401,11 +638,11 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Teaching Experiences</label>
-                <input data-field="teachingExp" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="PG Classes – 15 yrs; UG classes – 15 yrs">
+                <input data-field="teachingExp" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="PG Classes – 15 yrs; UG classes – 15 yrs" />
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Post-Doc Research Exp. (if any)</label>
-                <input data-field="postDocExp" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="e.g. 2 yrs">
+                <input data-field="postDocExp" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="e.g. 2 yrs" />
               </div>
             </div>
             <div>
@@ -1414,38 +651,38 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             </div>
             <div>
               <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Orientation / Refresher / FDP / MOOCs Count Label</label>
-              <input data-field="coursesText" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Training and Courses: 08">
+              <input data-field="coursesText" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Training and Courses: 08" />
             </div>
           </div>
 
           <!-- TAB 3: SCORES & ACHIEVEMENTS -->
-          <div id="tab-scores" class="tab-pane space-y-2.5 hidden">
+          <div id="tab-scores" class="tab-pane hidden space-y-2.5">
             <!-- Standard / 2016 / 2018 / Senior Prof Fields -->
             <div id="teachingScoreFields" class="space-y-2.5">
               <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">No. of Papers (Highlight)</label>
-                  <input data-field="noOfPapers" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="07">
+                  <input data-field="noOfPapers" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="07" />
                 </div>
                 <div>
                   <label id="lblScoreField" class="block text-[11px] font-semibold text-slate-600 mb-0.5">Research Scores</label>
-                  <input data-field="researchScore" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="147.1">
+                  <input data-field="researchScore" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="147.1" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Published Papers (Total)</label>
-                  <input data-field="publishedPapersTotal" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="37">
+                  <input data-field="publishedPapersTotal" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="37" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Books Authored/Edited</label>
-                  <input data-field="booksCount" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="02">
+                  <input data-field="booksCount" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="02" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Chapters in Edited Book</label>
-                  <input data-field="chaptersCount" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="05">
+                  <input data-field="chaptersCount" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="05" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Projects Completed</label>
-                  <input data-field="projectsCompleted" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="01">
+                  <input data-field="projectsCompleted" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="01" />
                 </div>
               </div>
 
@@ -1458,15 +695,15 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                 <div class="grid grid-cols-3 gap-2">
                   <div>
                     <label class="block text-[10px] text-blue-800">Cat I (Avg)</label>
-                    <input data-field="apiCat1" type="text" class="w-full rounded border border-blue-300 px-2 py-1 bg-white" placeholder="90">
+                    <input data-field="apiCat1" type="text" class="w-full rounded border border-blue-300 px-2 py-1 bg-white" placeholder="90" />
                   </div>
                   <div>
                     <label class="block text-[10px] text-blue-800">Cat II (Total)</label>
-                    <input data-field="apiCat2" type="text" class="w-full rounded border border-blue-300 px-2 py-1 bg-white" placeholder="38">
+                    <input data-field="apiCat2" type="text" class="w-full rounded border border-blue-300 px-2 py-1 bg-white" placeholder="38" />
                   </div>
                   <div>
                     <label class="block text-[10px] text-blue-800">Cat III (Total)</label>
-                    <input data-field="apiCat3" type="text" class="w-full rounded border border-blue-300 px-2 py-1 bg-white" placeholder="142">
+                    <input data-field="apiCat3" type="text" class="w-full rounded border border-blue-300 px-2 py-1 bg-white" placeholder="142" />
                   </div>
                 </div>
               </div>
@@ -1482,15 +719,15 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
               <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Consultancy / Ongoing</label>
-                  <input data-field="consultancy" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Optional">
+                  <input data-field="consultancy" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="Optional" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Awards / Fellowships</label>
-                  <input data-field="awards" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="01">
+                  <input data-field="awards" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="01" />
                 </div>
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Other Achievements</label>
-                  <input data-field="otherAchievements" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="07">
+                  <input data-field="otherAchievements" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5" placeholder="07" />
                 </div>
               </div>
             </div>
@@ -1553,13 +790,13 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <!-- 2018 Table-1 Helper / Verification -->
             <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 space-y-1.5">
               <div class="font-semibold text-[11px] text-slate-700">Double-Sided Back Page Notes / Committee Verification</div>
-              <input data-field="enclosuresSummary" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5 bg-white" placeholder="e.g. Copies of certificates, sanction orders, published papers enclosed (1–10).">
-              <input data-field="committeeRemarks" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5 bg-white" placeholder="Optional remarks for Screening-cum-Evaluation Committee">
+              <input data-field="enclosuresSummary" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5 bg-white" placeholder="e.g. Copies of certificates, sanction orders, published papers enclosed (1–10)." />
+              <input data-field="committeeRemarks" type="text" class="w-full rounded border border-slate-300 px-2.5 py-1.5 bg-white" placeholder="Optional remarks for Screening-cum-Evaluation Committee" />
             </div>
           </div>
 
           <!-- TAB 4: RAW OCR TEXT -->
-          <div id="tab-rawocr" class="tab-pane space-y-2 hidden">
+          <div id="tab-rawocr" class="tab-pane hidden space-y-2">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[11px] text-slate-600">Inspect extracted text from PDF/DOCX/Camera and re-run auto-mapping anytime.</span>
               <button id="btnReparseRaw" class="px-2.5 py-1 rounded bg-indigo-600 text-white text-[11px] font-medium hover:bg-indigo-500">Re-Parse Text</button>
@@ -1580,8 +817,8 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <section class="xl:col-span-7 print-only-wrap">
       <div class="no-print flex items-center justify-between mb-2 px-1">
         <div class="flex items-center gap-2 text-xs text-slate-600">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="file-check-2" class="lucide lucide-file-check-2 w-4 h-4 text-indigo-700"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="m3 15 2 2 4-4"></path></svg>
-          <span>Live <strong>A4 Portrait</strong> Preview (<span id="previewMeta">Single-Sided (1 Page / Candidate)</span>) · <strong id="totalSheetsBadge" class="text-indigo-800">2 A4 pages</strong></span>
+          <i data-lucide="file-check-2" class="w-4 h-4 text-indigo-700"></i>
+          <span>Live <strong>A4 Portrait</strong> Preview (<span id="previewMeta">Single-Sided</span>) · <strong id="totalSheetsBadge" class="text-indigo-800">0 page(s)</strong></span>
         </div>
         <div class="flex items-center gap-1.5 text-xs">
           <button id="btnZoomOut" class="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-50">−</button>
@@ -1591,110 +828,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       </div>
 
       <div class="preview-scale-wrap bg-slate-300/60 rounded-xl border border-slate-300 min-h-[70vh]">
-        <div id="precisPreviewContainer" style="transform-origin: center top; transform: scale(0.82);">
-            <div class="precis-page ">
-              
-              <div style="position:relative; z-index:1;">
-                
-          
-          <div class="precis-title">PRECIS – SHEET</div>
-          <div class="precis-subtitle">For Promotion as Professor (Academic Level-14) under CAS</div>
-          <div class="precis-dept">Department of Home Science, Mahila Mahavidyalaya, Banaras Hindu University</div>
-        
-                <table class="precis-table">
-                  <tbody>
-                    <tr><td colspan="2" class="cand-header">&nbsp;&nbsp;1.&nbsp;&nbsp;Dr. Pushpa Kumari – MMV</td></tr>
-                    
-          <tr><td class="precis-label">Date of Birth</td><td>30.11.1979</td></tr>
-          <tr><td class="precis-label">Applicant for Position and Academic Grade-Pay under CAS</td><td>Professor (Academic Level-14)</td></tr>
-          <tr><td class="precis-label">Category</td><td>SC</td></tr>
-          <tr><td class="precis-label">Date of last appointment/Promotion on the present post</td><td>27.11.2020</td></tr>
-          <tr><td class="precis-label">Assessment Period</td><td>27.11.2020 to 26.11.2023</td></tr>
-          <tr><td class="precis-label">Date of Eligibility</td><td>27.11.2023</td></tr>
-        
-                    
-            <tr><td class="precis-label">No. of Papers</td><td class="precis-red">07</td></tr>
-            <tr><td class="precis-label">Research Scores</td><td class="precis-red">147.1</td></tr>
-            <tr><td class="precis-label">UGC Regulations</td><td>2018</td></tr>
-            <tr><td class="precis-label">Recommendation of the screening-cum-evaluation committee (Yes/No)</td><td>Yes</td></tr>
-          
-                    
-          <tr><td class="precis-label-narrow" style="width:22%">Academic<br>Qualifications</td><td style="width:78%"><div class="precis-quals"><p><strong>H.S.:</strong> CBSE, K.V., AFS Bareily, 1995, 54.4%, Div./Grade – 2<sup>nd</sup></p><p><strong>Inter./+2:</strong> CBSE, K.V., AFS Bareily, 1998, 66.4%, Div./Grade – 1<sup>st</sup></p><p><strong>Graduation:</strong> G.B. Pant University, Uttarakhand, 2003, 63.92%, Div./Grade – 1<sup>st</sup></p><p><strong>Post Graduation:</strong> G.B. Pant University, Uttarakhand, 2005, 72.47%, Div./Grade – 1<sup>st</sup></p><p><strong>Ph.D.:</strong> G.B. Pant University, Uttarakhand, 2009</p></div></td></tr>
-          <tr><td class="precis-label-narrow" style="width:22%">Employment<br>Experience</td><td style="width:78%"><ul class="precis-bullets"><li>➢ Assistant Professor, BBAU, w.e.f. 27.11.2008 to 29.04.2001</li><li>➢ Assistant Professor, Dept. of Home Science, MMV, BHU, w.e.f. 30.04.2011 to 27.11.2012</li><li>➢ Assistant Professor, Dept. of Home Science, MMV, BHU, w.e.f. 27.11.2012 to 27.11.2017</li><li>➢ Assistant Professor, Dept. of Home Science, MMV, BHU, w.e.f. 27.11.2017 to 27.11.2020</li><li>➢ Associate Professor, Dept. of Home Science, MMV, BHU, w.e.f. 27.11.2020 to Till date</li></ul></td></tr>
-        
-                    
-          <tr><td class="precis-label">Teaching Experiences</td><td>PG Classes – 15 yrs; UG classes – 15 yrs</td></tr>
-          <tr><td class="precis-label">Fields of specialization</td><td>(a) Extension Education and Communication (b) Development Communication (c) Rural Sociology (d) Adult Education and Continuing Education</td></tr>
-        
-                    
-            <tr><td class="precis-label">Orientation/Refresher/Research Methodology Course/Workshop/Syllabus Up-gradation Workshop/Training Teaching-Learning-Evaluation/ Technology Programmes/Faculty Development Programmes/MOOCs Course</td><td style="vertical-align:middle;font-weight:700">Training and Courses: 08</td></tr>
-            
-            <tr><td class="precis-label">Published research papers in the peer-reviewed journals or UGC-listed journals</td><td>37</td></tr>
-            <tr><td class="precis-label">Books Authored/Editor of Book</td><td>02</td></tr>
-            <tr><td class="precis-label">Chapter in Edited Book</td><td>05</td></tr>
-            <tr><td class="precis-label">Research Guidance as Supervisor or Co-Supervisor</td><td><div><strong>Ph.D.:</strong> Enrolled – 03, Submitted: 04, Degree awarded: 04</div><div><strong>M.Phil./P.G. Dissertation:</strong> Enrolled – 10, Degree Submitted: 80, Degree Awarded: 08</div></td></tr>
-            <tr><td class="precis-label">Research Project Completed</td><td>01</td></tr>
-            
-            <tr><td class="precis-label">Invited Lectures/Resource Person/paper presentation in Seminars/Conferences/full paper in Conference Proceedings (Paper presented in Seminars/Conferences and also published as full paper in Conference Proceedings will be counted only once)</td><td><div><strong>Paper presented/Lecture/Paper published in Proceeding:</strong> 23</div><div>Invited Lectures delivered in Conference, Seminars/Invited for Presentation in Exhibitions/Art Galleries etc.: 02</div><div><strong>Resource Person in Conferences, Seminars:</strong> 02</div></td></tr>
-            
-            <tr><td class="precis-label">Other Academic achievements</td><td>07</td></tr>
-          
-                  </tbody>
-                </table>
-                
-                
-              </div>
-            </div>
-          
-            <div class="precis-page ">
-              
-              <div style="position:relative; z-index:1;">
-                
-                <table class="precis-table">
-                  <tbody>
-                    <tr><td colspan="2" class="cand-header">&nbsp;&nbsp;2.&nbsp;&nbsp;Dr. Rajeev Kumar Srivastav</td></tr>
-                    
-          <tr><td class="precis-label">Date of Birth</td><td>01.07.1972</td></tr>
-          <tr><td class="precis-label">Applicant for Position and Academic Grade-Pay under CAS</td><td>Associate Professor (Academic Level-13A)</td></tr>
-          <tr><td class="precis-label">Category</td><td>General</td></tr>
-          <tr><td class="precis-label">Date of last appointment/Promotion on the present post</td><td>20.06.2016</td></tr>
-          <tr><td class="precis-label">Assessment Period</td><td>20.06.2016 to 19.06.2019</td></tr>
-          <tr><td class="precis-label">Date of Eligibility</td><td>20.06.2019</td></tr>
-        
-                    
-            <tr><td class="precis-label">No. of Papers</td><td class="precis-red">10</td></tr>
-            <tr><td class="precis-label">Research Scores</td><td class="precis-red">90</td></tr>
-            <tr><td class="precis-label">UGC Regulations</td><td>2018</td></tr>
-            <tr><td class="precis-label">Recommendation of the screening-cum-evaluation committee (Yes/No)</td><td>Yes</td></tr>
-          
-                    
-          <tr><td class="precis-label-narrow" style="width:22%">Academic<br>Qualifications</td><td style="width:78%"><div class="precis-quals"><p><strong>H.S.:</strong> UP Board, 1986, 55.2%, Div./Grade – 2<sup>nd</sup></p><p><strong>Inter./+2:</strong> UP Board, 1988, 62.4%, Div./Grade – 1<sup>st</sup></p><p><strong>Graduation:</strong> Purvanchal University, 1992, 62.6%, Div./Grade – 1<sup>st</sup></p><p><strong>Post Graduation:</strong> Purvanchal University, 1994, 64.6%, Div./Grade – 1<sup>st</sup></p><p><strong>Ph.D./D.Phil.:</strong> MGKVP, 2012</p></div></td></tr>
-          <tr><td class="precis-label-narrow" style="width:22%">Employment<br>Experience</td><td style="width:78%"><ul class="precis-bullets"><li>➢ Lecturer, PNSDC, Gazipur, w.e.f. 01.08.2003 to 08.11.2006</li><li>➢ Lecturer, Dept. of History, BHU, w.e.f. 19.06.2007 to 19.06.2011</li><li>➢ Assistant Professor (Stage-2), Dept. of History, BHU, w.e.f. 19.06.2011 to 19.06.2016</li><li>➢ Assistant Professor (Stage-3), Dept. of History, BHU, w.e.f. 19.06.2016 to Till date</li></ul></td></tr>
-        
-                    
-          <tr><td class="precis-label">Teaching Experiences</td><td>PG Classes –16 yrs; UG classes – 19 yrs</td></tr>
-          <tr><td class="precis-label">Fields of specialization</td><td>(a) Medieval Indian History</td></tr>
-        
-                    
-            <tr><td class="precis-label">Orientation/Refresher/Research Methodology Course/Workshop/Syllabus Up-gradation Workshop/Training Teaching-Learning-Evaluation/ Technology Programmes/Faculty Development Programmes/MOOCs Course</td><td style="vertical-align:middle;font-weight:700">Training and Courses: 07</td></tr>
-            
-            <tr><td class="precis-label">Published research papers in the peer-reviewed journals or UGC-listed journals</td><td>13</td></tr>
-            <tr><td class="precis-label">Books Authored/Editor of Book</td><td>04</td></tr>
-            <tr><td class="precis-label">Chapter in Edited Book</td><td>02</td></tr>
-            <tr><td class="precis-label">Research Guidance as Supervisor or Co-Supervisor</td><td><div><strong>Ph.D.:</strong> Enrolled – 09, Degree awarded: 07, Degree Submitted: 07</div><div><strong>M.Phil./P.G. Dissertation:</strong> Enrolled – 22, Degree Submitted: 22</div></td></tr>
-            
-            
-            <tr><td class="precis-label">Invited Lectures/Resource Person/paper presentation in Seminars/Conferences/full paper in Conference Proceedings (Paper presented in Seminars/Conferences and also published as full paper in Conference Proceedings will be counted only once)</td><td><div><strong>Paper presented/Lecture/Paper published in Proceeding:</strong> 42</div></td></tr>
-            <tr><td class="precis-label">Awards/Fellowships</td><td>01</td></tr>
-            <tr><td class="precis-label">Other Academic achievements</td><td>02</td></tr>
-          
-                  </tbody>
-                </table>
-                
-                
-              </div>
-            </div>
-          </div>
+        <div id="precisPreviewContainer" style="transform-origin: top center;"></div>
       </div>
     </section>
   </main>
@@ -1702,7 +836,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
   <!-- DRAG & DROP OVERLAY -->
   <div id="dropOverlay" class="no-print hidden fixed inset-0 z-[60] bg-indigo-950/75 backdrop-blur-sm flex items-center justify-center p-6 pointer-events-none">
     <div class="border-4 border-dashed border-amber-300 rounded-2xl p-10 text-center text-white max-w-md">
-      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="file-up" class="lucide lucide-file-up w-12 h-12 mx-auto text-amber-300 mb-3"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M12 12v6"></path><path d="m15 15-3-3-3 3"></path></svg>
+      <i data-lucide="file-up" class="w-12 h-12 mx-auto text-amber-300 mb-3"></i>
       <h3 class="text-lg font-bold">Drop CAS Form Files Here</h3>
       <p class="text-xs text-indigo-100 mt-1">Supports filled .DOCX, digital or scanned .PDF, and form photos (.JPG/.PNG).</p>
     </div>
@@ -1713,25 +847,25 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full overflow-hidden flex flex-col max-h-[94vh]">
       <div class="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="scan-line" class="lucide lucide-scan-line w-4 h-4 text-emerald-400"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><path d="M7 12h10"></path></svg>
+          <i data-lucide="scan-line" class="w-4 h-4 text-emerald-400"></i>
           <h2 class="text-sm font-bold">Multi-Page Live Document Scanner</h2>
         </div>
         <div class="flex items-center gap-2">
           <select id="selCameraDevice" class="hidden bg-slate-800 border border-slate-600 text-white text-[11px] rounded px-2 py-1 max-w-[180px]"></select>
           <button id="btnToggleTorch" class="hidden px-2 py-1 rounded bg-slate-700 hover:bg-amber-600 text-[11px] font-medium inline-flex items-center gap-1">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="zap" class="lucide lucide-zap w-3.5 h-3.5"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"></path></svg> Flash
+            <i data-lucide="zap" class="w-3.5 h-3.5"></i> Flash
           </button>
           <button id="btnCloseCamera" class="p-1 rounded hover:bg-slate-700">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-4 h-4"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+            <i data-lucide="x" class="w-4 h-4"></i>
           </button>
         </div>
       </div>
 
       <div class="relative bg-black flex-1 min-h-[270px] flex items-center justify-center overflow-hidden">
-        <video id="cameraVideo" autoplay="" playsinline="" muted="" class="w-full h-full object-contain max-h-[52vh]"></video>
+        <video id="cameraVideo" autoplay playsinline muted class="relative z-0 block w-full min-h-[270px] max-h-[52vh] object-cover bg-black"></video>
         <canvas id="cameraCanvas" class="hidden"></canvas>
         <!-- Animated Green Laser Scanner HUD -->
-        <div id="scannerHudOverlay" class="pointer-events-none absolute inset-4 sm:inset-6 rounded-lg overflow-hidden">
+        <div id="scannerHudOverlay" class="pointer-events-none z-10 absolute inset-4 sm:inset-6 rounded-lg overflow-hidden">
           <div id="scannerGridBg" class="scanner-grid absolute inset-0 rounded-lg"></div>
           <div class="scanner-corner sc-tl"></div>
           <div class="scanner-corner sc-tr"></div>
@@ -1764,17 +898,17 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         </div>
         <div id="shutterFlashEl" class="shutter-flash"></div>
         <div id="cameraErrorMsg" class="hidden absolute inset-0 bg-slate-900/95 text-white p-5 flex flex-col items-center justify-center text-center gap-2.5 overflow-y-auto">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="camera-off" class="lucide lucide-camera-off w-9 h-9 text-amber-400 shrink-0"><line x1="2" x2="22" y1="2" y2="22"></line><path d="M7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16"></path><path d="M9.5 4h5L17 7h3a2 2 0 0 1 2 2v7.5"></path><path d="M14.121 15.121A3 3 0 1 1 9.88 10.88"></path></svg>
+          <i data-lucide="camera-off" class="w-9 h-9 text-amber-400 shrink-0"></i>
           <p id="cameraErrTitle" class="text-sm font-bold">Live camera stream unavailable</p>
           <p id="cameraErrDetail" class="text-xs text-slate-300 max-w-md"></p>
           <div class="flex flex-wrap items-center justify-center gap-2 mt-1">
             <label class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="camera" class="lucide lucide-camera w-4 h-4"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg>
+              <i data-lucide="camera" class="w-4 h-4"></i>
               Open Native Device Camera
-              <input id="nativeCamModalInput" type="file" accept="image/*" capture="environment" multiple="" class="hidden">
+              <input id="nativeCamModalInput" type="file" accept="image/*" capture="environment" multiple class="hidden" />
             </label>
             <button id="btnRetryCamera" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="refresh-cw" class="lucide lucide-refresh-cw w-3.5 h-3.5"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg> Retry Stream
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Retry Stream
             </button>
           </div>
           <p class="text-[10px] text-slate-400 max-w-sm mt-1">Browsers allow live <code>getUserMedia</code> streams only on <strong>HTTPS</strong> (e.g., free GitHub Pages / Netlify) or <strong>localhost</strong>, not inside restricted preview frames or <code>file://</code> links.</p>
@@ -1802,17 +936,17 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
           <button id="btnToggleGrid" type="button" class="px-2 py-1 rounded border border-slate-300 bg-white text-slate-700 text-[11px] font-semibold hover:bg-slate-100">Grid: ON</button>
           <button id="btnToggleBeep" type="button" class="px-2 py-1 rounded border border-slate-300 bg-white text-slate-700 text-[11px] font-semibold hover:bg-slate-100">Beep: ON</button>
           <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-medium cursor-pointer hover:bg-slate-100">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="image-plus" class="lucide lucide-image-plus w-3.5 h-3.5"><path d="M16 5h6"></path><path d="M19 2v6"></path><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"></path><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path><circle cx="9" cy="9" r="2"></circle></svg> Add Photo
-            <input id="camAddPhotoInput" type="file" accept="image/*" multiple="" class="hidden">
+            <i data-lucide="image-plus" class="w-3.5 h-3.5"></i> Add Photo
+            <input id="camAddPhotoInput" type="file" accept="image/*" multiple class="hidden" />
           </label>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
           <button id="btnSwitchCam" class="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-xs font-medium hover:bg-slate-100">Switch</button>
           <button id="btnCaptureAdd" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="plus-circle" class="lucide lucide-plus-circle w-3.5 h-3.5"><circle cx="12" cy="12" r="10"></circle><path d="M8 12h8"></path><path d="M12 8v8"></path></svg> Snap Page
+            <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> Snap Page
           </button>
           <button id="btnCaptureScan" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="aperture" class="lucide lucide-aperture w-4 h-4"><circle cx="12" cy="12" r="10"></circle><path d="m14.31 8 5.74 9.94"></path><path d="M9.69 8h11.48"></path><path d="m7.38 12 5.74-9.94"></path><path d="M9.69 16 3.95 6.06"></path><path d="M14.31 16H2.83"></path><path d="m16.62 12-5.74 9.94"></path></svg> Process Queue / OCR
+            <i data-lucide="aperture" class="w-4 h-4"></i> Process Queue / OCR
           </button>
         </div>
       </div>
@@ -1824,10 +958,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[90vh]">
       <div class="px-4 py-3 bg-purple-900 text-white flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="sparkles" class="lucide lucide-sparkles w-4 h-4 text-amber-300"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path></svg>
+          <i data-lucide="sparkles" class="w-4 h-4 text-amber-300"></i>
           <h2 class="text-sm font-bold">Free AI Smart Extractor &amp; Proofreader</h2>
         </div>
-        <button id="btnCloseAi" class="p-1 rounded hover:bg-purple-800"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-4 h-4"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+        <button id="btnCloseAi" class="p-1 rounded hover:bg-purple-800"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-3 text-xs overflow-y-auto">
         <div>
@@ -1848,7 +982,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <label id="aiKeyLabel" class="font-semibold text-purple-900">API Key (stored only in your browser)</label>
             <a id="aiKeyHelpLink" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="text-[11px] text-purple-700 underline font-medium">Get Free Key ↗</a>
           </div>
-          <input id="inpAiKey" type="password" placeholder="Paste your free API key here..." class="w-full rounded border border-purple-300 px-2.5 py-1.5 bg-white font-mono text-[11px]">
+          <input id="inpAiKey" type="password" placeholder="Paste your free API key here..." class="w-full rounded border border-purple-300 px-2.5 py-1.5 bg-white font-mono text-[11px]" />
         </div>
 
         <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 text-[11px] text-slate-600 space-y-1">
@@ -1862,11 +996,11 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
         <div class="flex flex-wrap gap-2">
           <button id="btnRunAiExtract" class="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-purple-700 hover:bg-purple-600 text-white font-bold">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="wand-2" class="lucide lucide-wand-2 w-4 h-4"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"></path><path d="m14 7 3 3"></path><path d="M5 6v4"></path><path d="M19 14v4"></path><path d="M10 2v2"></path><path d="M7 8H3"></path><path d="M21 16h-4"></path><path d="M11 3H9"></path></svg> Extract Active Raw Text
+            <i data-lucide="wand-2" class="w-4 h-4"></i> Extract Active Raw Text
           </button>
           <label class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="scan-eye" class="lucide lucide-scan-eye w-4 h-4"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><circle cx="12" cy="12" r="1"></circle><path d="M18.944 12.33a1 1 0 0 0 0-.66 7.5 7.5 0 0 0-13.888 0 1 1 0 0 0 0 .66 7.5 7.5 0 0 0 13.888 0"></path></svg> Gemini Vision Image
-            <input id="aiVisionInput" type="file" accept="image/*" class="hidden">
+            <i data-lucide="scan-eye" class="w-4 h-4"></i> Gemini Vision Image
+            <input id="aiVisionInput" type="file" accept="image/*" class="hidden" />
           </label>
         </div>
       </div>
@@ -1878,10 +1012,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[88vh]">
       <div class="px-4 py-3 bg-rose-900 text-white flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="shield-check" class="lucide lucide-shield-check w-4 h-4 text-rose-300"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg>
+          <i data-lucide="shield-check" class="w-4 h-4 text-rose-300"></i>
           <h2 class="text-sm font-bold">Smart Precis Audit &amp; Auto-Fixer</h2>
         </div>
-        <button id="btnCloseAudit" class="p-1 rounded hover:bg-rose-800"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-4 h-4"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+        <button id="btnCloseAudit" class="p-1 rounded hover:bg-rose-800"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-3 text-xs overflow-y-auto">
         <div id="auditResults" class="space-y-2"></div>
@@ -1898,21 +1032,21 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden flex flex-col max-h-[90vh]">
       <div class="px-4 py-3 bg-indigo-900 text-white flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="calculator" class="lucide lucide-calculator w-4 h-4 text-amber-300"><rect width="16" height="20" x="4" y="2" rx="2"></rect><line x1="8" x2="16" y1="6" y2="6"></line><line x1="16" x2="16" y1="14" y2="18"></line><path d="M16 10h.01"></path><path d="M12 10h.01"></path><path d="M8 10h.01"></path><path d="M12 14h.01"></path><path d="M8 14h.01"></path><path d="M12 18h.01"></path><path d="M8 18h.01"></path></svg>
+          <i data-lucide="calculator" class="w-4 h-4 text-amber-300"></i>
           <h2 class="text-sm font-bold">CAS-2018 Table–2 Research Score Calculator</h2>
         </div>
-        <button id="btnCloseScoreCalc" class="p-1 rounded hover:bg-indigo-800"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-4 h-4"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+        <button id="btnCloseScoreCalc" class="p-1 rounded hover:bg-indigo-800"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-2.5 text-xs overflow-y-auto">
         <div class="grid grid-cols-2 gap-2.5">
-          <div><label class="block text-[11px] font-semibold text-slate-600">1. Research Papers Score</label><input id="scPapers" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1"></div>
-          <div><label class="block text-[11px] font-semibold text-slate-600">2a. Books / Chapters</label><input id="scBooks" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1"></div>
-          <div><label class="block text-[11px] font-semibold text-slate-600">2b. Translation Works</label><input id="scTrans" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1"></div>
-          <div><label class="block text-[11px] font-semibold text-slate-600">3. ICT / MOOCs / e-Content</label><input id="scIct" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1"></div>
-          <div><label class="block text-[11px] font-semibold text-slate-600">4a. Research Guidance</label><input id="scGuidance" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1"></div>
-          <div><label class="block text-[11px] font-semibold text-slate-600">4b-d. Projects &amp; Consultancy</label><input id="scProjects" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1"></div>
-          <div><label class="block text-[11px] font-semibold text-slate-600">5a &amp; 5c. Patents + Awards</label><input id="scPatentsAwards" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1"></div>
-          <div><label class="block text-[11px] font-semibold text-slate-600">5b + 6. Policy &amp; Lectures (Raw)</label><input id="scCappedRaw" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1"></div>
+          <div><label class="block text-[11px] font-semibold text-slate-600">1. Research Papers Score</label><input id="scPapers" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-600">2a. Books / Chapters</label><input id="scBooks" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-600">2b. Translation Works</label><input id="scTrans" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-600">3. ICT / MOOCs / e-Content</label><input id="scIct" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-600">4a. Research Guidance</label><input id="scGuidance" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-600">4b-d. Projects &amp; Consultancy</label><input id="scProjects" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-600">5a &amp; 5c. Patents + Awards</label><input id="scPatentsAwards" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-600">5b + 6. Policy &amp; Lectures (Raw)</label><input id="scCappedRaw" type="number" step="0.1" value="0" class="sc-inp w-full rounded border border-slate-300 px-2.5 py-1" /></div>
         </div>
         <div class="bg-indigo-50 border border-indigo-200 rounded-lg p-3 space-y-1">
           <div class="flex justify-between"><span>Uncapped Base Score (1 to 5a, 5c):</span><strong id="scBaseOut">0.0</strong></div>
@@ -1933,10 +1067,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[92vh]">
       <div class="px-4 py-3 bg-emerald-900 text-white flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="list-ordered" class="lucide lucide-list-ordered w-4 h-4 text-lime-300"><path d="M10 12h11"></path><path d="M10 18h11"></path><path d="M10 6h11"></path><path d="M4 10h2"></path><path d="M4 6h1v4"></path><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"></path></svg>
+          <i data-lucide="list-ordered" class="w-4 h-4 text-lime-300"></i>
           <h2 class="text-sm font-bold">Auto Table Row Counter (Papers / Books / Courses)</h2>
         </div>
-        <button id="btnCloseRowCounter" class="p-1 rounded hover:bg-emerald-800"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-4 h-4"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+        <button id="btnCloseRowCounter" class="p-1 rounded hover:bg-emerald-800"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
 
       <div class="p-4 space-y-3 text-xs overflow-y-auto">
@@ -1956,8 +1090,8 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
           </div>
           <div class="flex items-end gap-2">
             <label class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="camera" class="lucide lucide-camera w-4 h-4"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg> Snap / Upload Table
-              <input id="rowCounterFileInput" type="file" accept="image/*" capture="environment" multiple="" class="hidden">
+              <i data-lucide="camera" class="w-4 h-4"></i> Snap / Upload Table
+              <input id="rowCounterFileInput" type="file" accept="image/*" capture="environment" multiple class="hidden" />
             </label>
             <button id="btnRcReset" type="button" class="px-2.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 font-semibold text-slate-700">Reset</button>
           </div>
@@ -1997,7 +1131,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         </div>
 
         <button id="btnRcApply" type="button" class="w-full py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="check-circle-2" class="lucide lucide-check-circle-2 w-4 h-4"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg> Apply Count to Active Precis Sheet
+          <i data-lucide="check-circle-2" class="w-4 h-4"></i> Apply Count to Active Precis Sheet
         </button>
       </div>
     </div>
@@ -2008,10 +1142,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full overflow-hidden flex flex-col max-h-[92vh]">
       <div class="px-4 py-3 bg-cyan-950 text-white flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="bar-chart-3" class="lucide lucide-bar-chart-3 w-4 h-4 text-cyan-300"><path d="M3 3v16a2 2 0 0 0 2 2h16"></path><path d="M18 17V9"></path><path d="M13 17V5"></path><path d="M8 17v-3"></path></svg>
+          <i data-lucide="bar-chart-3" class="w-4 h-4 text-cyan-300"></i>
           <h2 class="text-sm font-bold">Batch Analytics &amp; Screening Committee Summary</h2>
         </div>
-        <button id="btnCloseDashboard" class="p-1 rounded hover:bg-cyan-900"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-4 h-4"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+        <button id="btnCloseDashboard" class="p-1 rounded hover:bg-cyan-900"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-4 overflow-y-auto text-xs">
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -2072,14 +1206,14 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
   </div>
 
   <!-- FREE GITHUB PAGES & HTTPS DEPLOY MODAL -->
-  <div id="deployModal" class="no-print fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-3">
+  <div id="deployModal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-3">
     <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[90vh]">
       <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="globe" class="lucide lucide-globe w-4 h-4 text-emerald-400"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg>
+          <i data-lucide="globe" class="w-4 h-4 text-emerald-400"></i>
           <h2 class="text-sm font-bold">Host Free on GitHub Pages (Enables Live Camera!)</h2>
         </div>
-        <button id="btnCloseDeploy" class="p-1 rounded hover:bg-slate-800"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-4 h-4"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+        <button id="btnCloseDeploy" class="p-1 rounded hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-3 text-xs overflow-y-auto">
         <p class="text-slate-600 leading-relaxed">Hosting this single HTML file on <strong>GitHub Pages</strong> (100% free HTTPS) unlocks native <strong>Live Green-Laser Camera Streaming</strong>, flash/torch, and camera switching on every phone and office PC — zero server or cost.</p>
@@ -2094,10 +1228,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
         </div>
         <div class="flex flex-wrap gap-2 pt-1">
           <button id="btnDownloadIndexHtml" type="button" class="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="download" class="lucide lucide-download w-4 h-4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" x2="12" y1="15" y2="3"></line></svg> Download as index.html
+            <i data-lucide="download" class="w-4 h-4"></i> Download as index.html
           </button>
           <button id="btnCopyReadme" type="button" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="copy" class="lucide lucide-copy w-4 h-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg> Copy README.md
+            <i data-lucide="copy" class="w-4 h-4"></i> Copy README.md
           </button>
           <button id="btnRestoreSamples" type="button" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold">
             Reset Demo
@@ -2112,10 +1246,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[88vh]">
       <div class="px-4 py-3 bg-amber-700 text-white flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="clipboard-check" class="lucide lucide-clipboard-check w-4 h-4 text-amber-200"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="m9 14 2 2 4-4"></path></svg>
+          <i data-lucide="clipboard-check" class="w-4 h-4 text-amber-200"></i>
           <h2 class="text-sm font-bold">Full Batch Pre-Print Audit</h2>
         </div>
-        <button id="btnClosePreflight" class="p-1 rounded hover:bg-amber-600"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-4 h-4"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+        <button id="btnClosePreflight" class="p-1 rounded hover:bg-amber-600"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div id="preflightBody" class="p-4 space-y-2 text-xs overflow-y-auto"></div>
       <div class="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
@@ -2129,10 +1263,10 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full overflow-hidden flex flex-col max-h-[90vh]">
       <div class="px-4 py-3 bg-blue-950 text-white flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="book-open" class="lucide lucide-book-open w-4 h-4 text-amber-300"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg>
+          <i data-lucide="book-open" class="w-4 h-4 text-amber-300"></i>
           <h2 class="text-sm font-bold">UGC Regulations Quick Guide (2010 vs 2016 vs 2018)</h2>
         </div>
-        <button id="btnCloseUgcRules" class="p-1 rounded hover:bg-blue-900"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-4 h-4"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+        <button id="btnCloseUgcRules" class="p-1 rounded hover:bg-blue-900"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-3 text-xs overflow-y-auto">
         <div class="overflow-x-auto border border-slate-200 rounded-lg">
@@ -3097,14 +2231,18 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
         try {
           if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
+          const hudTxt = document.getElementById('hudStatusText');
+          const resBadge = document.getElementById('hudResBadge');
+          if (hudTxt) hudTxt.textContent = 'STARTING CAMERA...';
+          if (resBadge) resBadge.textContent = 'CONNECTING';
+
           const trials = [];
           if (forceDeviceId) {
-            trials.push({ video: { deviceId: { exact: forceDeviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
             trials.push({ video: { deviceId: { exact: forceDeviceId } }, audio: false });
           } else {
             const fm = useFrontCam ? 'user' : 'environment';
-            trials.push({ video: { facingMode: { exact: fm }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-            trials.push({ video: { facingMode: { ideal: fm }, width: { ideal: 1280 } }, audio: false });
+            trials.push({ video: { facingMode: { ideal: fm }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+            trials.push({ video: { facingMode: { ideal: fm } }, audio: false });
             trials.push({ video: true, audio: false });
           }
           let stream = null;
@@ -3115,16 +2253,30 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
           if (!stream) throw (lastErr || new Error('No camera stream available'));
           cameraStream = stream;
           video.muted = true;
+          video.autoplay = true;
+          video.playsInline = true;
           video.setAttribute('playsinline', '');
+          video.setAttribute('muted', '');
           video.srcObject = cameraStream;
+
           await new Promise(resolve => {
-            if (video.readyState >= 1) return resolve();
-            video.onloadedmetadata = () => resolve();
-            setTimeout(resolve, 1200);
+            let done = false;
+            const finish = () => { if (!done) { done = true; resolve(); } };
+            video.onloadedmetadata = () => { video.play().catch(() => {}); finish(); };
+            video.onplaying = finish;
+            setTimeout(finish, 2500);
           });
           await video.play().catch(() => {});
-          const resBadge = document.getElementById('hudResBadge');
-          if (resBadge && video.videoWidth) resBadge.textContent = `${video.videoWidth}×${video.videoHeight}`;
+
+          const waitForFrame = () => {
+            if (video.videoWidth > 0) {
+              if (hudTxt) hudTxt.textContent = 'SCANNING · ALIGN A4 PAGE';
+              if (resBadge) resBadge.textContent = `${video.videoWidth}×${video.videoHeight}`;
+            } else if (cameraStream) {
+              setTimeout(waitForFrame, 150);
+            }
+          };
+          waitForFrame();
           const track = stream.getVideoTracks()[0];
           const caps = track?.getCapabilities ? track.getCapabilities() : {};
           if (caps && caps.torch) torchBtn.classList.remove('hidden');
@@ -4298,7 +3450,9 @@ sheetSubtitle, sheetDept, name, dob, positionApplied, category, lastPromotionDat
         document.getElementById('btnCloseDeploy').addEventListener('click', () => document.getElementById('deployModal').classList.add('hidden'));
 
         document.getElementById('btnDownloadIndexHtml').addEventListener('click', () => {
-          const docHtml = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+          const cloned = document.documentElement.cloneNode(true);
+          cloned.querySelectorAll('[data-bard-client-injected="true"]').forEach(el => el.remove());
+          const docHtml = '<!DOCTYPE html>\n' + cloned.outerHTML;
           const blob = new Blob([docHtml], { type: 'text/html;charset=utf-8' });
           const a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
@@ -4503,5 +3657,5 @@ sheetSubtitle, sheetDept, name, dob, positionApplied, category, lastPromotionDat
       if (window.lucide) lucide.createIcons();
     })();
   </script>
-
-</body></html>
+</body>
+</html>
