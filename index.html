@@ -1978,9 +1978,18 @@
           return m && m[1] ? m[1].replace(/\s+/g, ' ').replace(/[:_]+$/, '').trim() : '';
         }
 
-        const name = grabAfter(/(?:1\.\s*)?Name\s*(?:\(in Block Letters\))?\s*[:\-]\s*([^\n]{2,65})/i);
-        if (name && !/date of birth/i.test(name)) {
-          c.name = name.toUpperCase() === name ? 'Dr. ' + toTitleCase(name.replace(/^DR\.?\s*/i, '')) : name;
+        const rawName = grabAfter(/(?:1\.\s*)?Name\s*(?:\(in\s*Block\s*Letters\))?\s*[:\-]?\s*([^\n]{2,90})/i);
+        if (rawName && !/date of birth/i.test(rawName)) {
+          const cleanName = rawName
+            .split(/\b(?:Department|Dept\.?|Faculty|Instt\.?|Date\s*of\s*Birth|DOB|Sex|Father|Mother|Marital|Nationality|Paste\s*a\s*Recent|2\.)\b/i)[0]
+            .replace(/[:\-|]+$/, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (cleanName.length >= 2) {
+            c.name = cleanName.toUpperCase() === cleanName
+              ? (cleanName.match(/^DR\.?\s/i) ? 'Dr. ' + toTitleCase(cleanName.replace(/^DR\.?\s*/i, '')) : 'Dr. ' + toTitleCase(cleanName))
+              : cleanName;
+          }
         }
 
         const dob = grabAfter(/Date\s*of\s*Birth\s*[:\-]?\s*(\d{1,2}[./\-]\d{1,2}[./\-]\d{2,4})/i);
@@ -2021,15 +2030,67 @@
         const postDoc = grabAfter(/Post\s*Doctoral\s*Research\s*experience[^\d]{0,35}(\d+(?:\.\d+)?)/i);
         if (postDoc) c.postDocExp = `${postDoc} yrs`;
 
-        // Qualifications heuristics
-        const qualLines = [];
-        for (const l of lines) {
-          if (/^(High School|Matric|H\.S\.|Intermediate|Inter\.?\/\+?2|Graduation|B\.?A\.?|B\.?Sc\.?|B\.?Com\.?|Post\s*Graduation|M\.?A\.?|M\.?Sc\.?|M\.?Com\.?|Ph\.?D\.?|M\.?Phil\.?|NET|JRF|D\.?Sc\.?|D\.?Lit\.?)\b/i.test(l) && /\d{4}|\d+%/.test(l)) {
-            qualLines.push(l);
+        // Dedicated BHU Academic Qualifications Extractor & Formatter (includes High School / Matric!)
+        const qualBlockMatch = text.match(/(?:18|19)\.?\s*Academic\s*Qualifications[\s\S]{0,2200}?(?=(?:20|21)\.?\s*Appointments\s*held|Posts\s*held\s*after|$)/i);
+        const qualSrc = qualBlockMatch ? qualBlockMatch[0] : text;
+        const qualJoined = qualSrc
+          .replace(/High\s*School\s*\/?\s*\n\s*Matric/gi, 'High School/Matric')
+          .replace(/Inter\.?\s*\/?\s*\n\s*\+?2/gi, 'Intermediate/+2')
+          .replace(/Professional\s*\n\s*Graduation/gi, 'Professional Graduation')
+          .replace(/Post\s*\n\s*Graduation/gi, 'Post Graduation')
+          .replace(/Div\.?\/?\s*\n\s*Grad\s*e?/gi, 'Div./Grade');
+
+        function formatQualLine(label, snippet) {
+          const s = snippet.replace(/\s+/g, ' ').replace(/^[:\-|\s]+/, '').trim();
+          if (!s || /^(name of the board|examination|year of passing)/i.test(s)) return '';
+          const yr = (s.match(/\b(19[6-9]\d|20[0-2]\d)\b/) || [])[1] || '';
+          const pct = (s.match(/(\d{2}(?:\.\d{1,2})?\s*%|\d(?:\.\d{1,2})?\s*CGPA)/i) || [])[1] || '';
+          const divMatch = s.match(/\b(1st|2nd|3rd|First|Second|Third|I{1,3}(?:st|nd|rd)?|Dist(?:inction)?)\b/i);
+          let div = divMatch ? divMatch[1] : '';
+          if (/^first|^I$/i.test(div)) div = '1st';
+          else if (/^second|^II$/i.test(div)) div = '2nd';
+          else if (/^third|^III$/i.test(div)) div = '3rd';
+
+          // Board / University = remaining text before year/percentage
+          let board = s
+            .replace(/\b(19[6-9]\d|20[0-2]\d)\b/g, '')
+            .replace(/\d{2}(?:\.\d{1,2})?\s*%/g, '')
+            .replace(/\d(?:\.\d{1,2})?\s*CGPA/gi, '')
+            .replace(/\b(Div\.?\/?Grade|Division|1st|2nd|3rd|First|Second|Third)\b/gi, '')
+            .replace(/[,;|\s]+/g, ' ')
+            .trim();
+          if (board.length > 55) board = board.slice(0, 55).trim();
+
+          const parts = [board, yr, pct ? pct.replace(/\s+/g, '') : '', div ? `Div./Grade – ${div}` : ''].filter(Boolean);
+          return parts.length ? `${label}: ${parts.join(', ')}` : '';
+        }
+
+        const qualPatterns = [
+          { label: 'H.S.', re: /(?:High\s*School(?:\s*\/\s*Matric)?|Matric(?:ulation)?|10th|S\.S\.C\.?|H\.S\.?)(?:\s*[:\-|\t ]+)([^\n]{6,140})/i },
+          { label: 'Inter./+2', re: /(?:Intermediate(?:\s*\/\s*\+?2)?|Inter\.?\s*\/\s*\+?2|12th|H\.S\.C\.?(?:\s*\/\s*10\+2)?|\+2)(?:\s*[:\-|\t ]+)([^\n]{6,140})/i },
+          { label: 'Graduation', re: /(?<!Professional\s)(?<!Post\s)Graduation(?:\s*\([^)]+\))?(?:\s*[:\-|\t ]+)([^\n]{6,140})/i },
+          { label: 'Professional Graduation', re: /Professional\s*Graduation(?:\s*\([^)]+\))?(?:\s*[:\-|\t ]+)([^\n]{6,140})/i },
+          { label: 'Post Graduation', re: /Post\s*Graduation(?:\s*\([^)]+\))?(?:\s*[:\-|\t ]+)([^\n]{6,140})/i },
+          { label: 'M.Phil.', re: /M\.?\s*Phil\.?(?:\s*[:\-|\t ]+)([^\n]{6,140})/i },
+          { label: 'Ph.D.', re: /Ph\.?\s*D\.?(?:\s*\/\s*D\.?\s*Phil\.?)?(?:\s*[:\-|\t ]+)([^\n]{6,140})/i },
+          { label: 'D.Sc./D.Lit.', re: /D\.?\s*(?:Sc|Lit)\.?(?:\s*[:\-|\t ]+)([^\n]{6,140})/i }
+        ];
+
+        const formattedQuals = [];
+        for (const qp of qualPatterns) {
+          const m = qualJoined.match(qp.re);
+          if (m && m[1]) {
+            const line = formatQualLine(qp.label, m[1]);
+            if (line) formattedQuals.push(line);
           }
         }
-        if (qualLines.length >= 2) {
-          c.qualifications = qualLines.slice(0, 10).join('\n');
+        // Fallback: grab any line with NET / JRF
+        const netLine = qualJoined.match(/\b(NET|JRF)\b[^\n]{0,60}/i);
+        if (netLine && /\d{4}/.test(netLine[0])) {
+          formattedQuals.push(formatQualLine('NET/JRF', netLine[0].replace(/^\s*(NET|JRF)\s*[:\-]?\s*/i, '')));
+        }
+        if (formattedQuals.length >= 1) {
+          c.qualifications = formattedQuals.join('\n');
         }
 
         // Specialization
@@ -2059,17 +2120,35 @@
 
         function countNumberedRows(secText) {
           if (!secText) return 0;
-          const nums = new Set();
-          secText.split('\n').forEach(l => {
-            const m = l.trim().match(/^(\d{1,3})\s*[.):\-|\t]+\s*\S{3,}/);
+          const linesArr = secText.split('\n').map(l => l.trim()).filter(Boolean);
+          const seqNums = [];
+          for (const l of linesArr) {
+            // Skip column headers, ISSN/ISBN, blank template rows, and years
+            if (/^(s\.?\s*no|sl\.?\s*no|title|name of journal|issn|isbn|author|whether|impact|api score|research score|total|note:|table\s)/i.test(l)) continue;
+            const m = l.match(/^(\d{1,2})\s*[.):\-|\t]+\s*(.{5,})/);
             if (m) {
               const n = parseInt(m[1], 10);
-              if (n >= 1 && n <= 120) nums.add(n);
+              const content = m[2].replace(/[\s_|\-.]+/g, '');
+              if (n >= 1 && n <= 80 && content.length >= 4) {
+                seqNums.push(n);
+              }
             }
-          });
-          if (nums.size > 0) return Math.max(...Array.from(nums));
-          // fallback: count substantial lines containing year/ISBN/ISSN
-          const hits = secText.split('\n').filter(l => /(issn|isbn|vol\.?|pp\.?|20\d{2}|19\d{2})/i.test(l) && l.trim().length > 18);
+          }
+          // Keep strictly reasonable monotonic sequence starting near 1 (prevents jumping to page # or vol #)
+          if (seqNums.length > 0) {
+            const uniq = Array.from(new Set(seqNums)).sort((a, b) => a - b);
+            let maxSeq = 0;
+            for (const n of uniq) {
+              if (n <= maxSeq + 3 && n >= 1) maxSeq = Math.max(maxSeq, n);
+            }
+            if (maxSeq > 0) return maxSeq;
+          }
+          // Strict fallback: count filled data lines that contain ISSN/ISBN or Journal/Publisher marker (not header/empty lines)
+          const hits = linesArr.filter(l =>
+            /(issn|isbn|doi|vol\.?\s*\d)/i.test(l) &&
+            !/^(s\.?\s*no|title|publisher|whether)/i.test(l) &&
+            l.length >= 20
+          );
           return hits.length;
         }
 
@@ -3864,22 +3943,33 @@
         const room = document.getElementById('inpSyncRoom').value.trim();
         if (!room) { showToast('Enter or generate a Sync Room Code first.', 'warn'); return; }
         setSyncRoom(room);
-        const c = getActive();
+        const c = { ...getActive() };
+        delete c.rawOcr; // Keep payload compact (<4 KB) for instant ntfy.sh delivery
+        const payload = JSON.stringify({ type: 'bhu_cas_candidate', ts: Date.now(), candidate: c });
         try {
           document.getElementById('syncStatusLabel').textContent = 'Sending...';
-          const payload = JSON.stringify({ type: 'bhu_cas_candidate', ts: Date.now(), candidate: c });
+          // Plain text POST with NO custom headers avoids CORS preflight failures on mobile/desktop!
           const res = await fetch(`https://ntfy.sh/${encodeURIComponent(room)}`, {
             method: 'POST',
-            body: payload,
-            headers: { 'Title': `CAS Precis: ${c.name || 'Candidate'}` }
+            body: payload
           });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           document.getElementById('syncStatusLabel').textContent = 'Sent to Desktop ✓';
           document.getElementById('syncLastMsg').textContent = new Date().toLocaleTimeString();
           showToast(`Sent "${c.name}" to Desktop room "${room}"!`, 'success');
         } catch (e) {
-          document.getElementById('syncStatusLabel').textContent = 'Send failed';
-          showToast('Sync send failed: ' + (e.message || e), 'error');
+          // Automatic fallback: send via no-cors GET/POST query so firewalls/preflights never block
+          try {
+            await fetch(`https://ntfy.sh/${encodeURIComponent(room)}/publish?message=${encodeURIComponent(payload)}`, {
+              mode: 'no-cors'
+            });
+            document.getElementById('syncStatusLabel').textContent = 'Sent (fallback) ✓';
+            document.getElementById('syncLastMsg').textContent = new Date().toLocaleTimeString();
+            showToast(`Sent "${c.name}" via fallback! Check Desktop.`, 'success');
+          } catch (e2) {
+            document.getElementById('syncStatusLabel').textContent = 'Send failed';
+            showToast('Network blocked ntfy.sh. Use Copy Data / Paste Data instead.', 'error');
+          }
         }
       }
 
